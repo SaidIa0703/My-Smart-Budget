@@ -33,19 +33,19 @@ jobs:
         with:
           # Même version majeure que l'image Docker de production (node:22-alpine)
           node-version: 22
-      - name: Install dependencies and run tests with coverage
-        working-directory: APP/MY_budget/backend
-        run: |
-          npm install
-          npm run test:coverage
-      - name: Integration tests (PostgreSQL)
+      # Tests unitaires ET d'intégration (base jetable ci-dessus) dans le même passage :
+      # la couverture envoyée à SonarCloud inclut le code exercé sur une vraie base.
+      - name: Install dependencies and run tests with coverage (unit + PostgreSQL integration)
         working-directory: APP/MY_budget/backend
         env:
+          INTEGRATION_DB: "1"
           DB_HOST: 127.0.0.1
           DB_PORT: 5432
           DB_USER: smart_test
           DB_NAME: smart_budget_test
-        run: npm run test:integration
+        run: |
+          npm install
+          npm run test:coverage
       - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@v6
         env:

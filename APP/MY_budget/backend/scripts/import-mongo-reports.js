@@ -44,7 +44,7 @@ async function run(args, { db, readFile = (f) => fs.readFileSync(f, 'utf8'), log
 }
 
 /* istanbul ignore next -- lancement en ligne de commande, exercé lors de la reprise */
-if (require.main === module) {
+if (require.main?.filename === __filename) {
   require('dotenv').config({ quiet: true });
   const { db, close } = require('../db');
   run(process.argv.slice(2), { db })

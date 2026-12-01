@@ -56,7 +56,7 @@ async function start({ config, db, app, exit = process.exit, onProcess = (event,
 }
 
 /* istanbul ignore next -- lancement réel (node index.js), vérifié par le HEALTHCHECK Docker */
-if (require.main === module) {
+if (require.main?.filename === __filename) {
   const config = loadConfig();
   start({ config, db: require('./db'), app: require('./app') }).catch((err) => {
     console.error('❌ Erreur au démarrage', err.message);

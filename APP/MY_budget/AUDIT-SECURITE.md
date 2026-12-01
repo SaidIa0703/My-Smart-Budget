@@ -44,8 +44,9 @@ L'audit a aussi relevé et corrigé des points hors du périmètre annoncé :
 
 **Tests.**
 
-- 209 tests unitaires et 15 tests d'intégration réussis (PostgreSQL 16.14 réel, jetable), 0 échec.
-- Couverture : 95,8 % des instructions, 98,9 % des lignes.
+- 243 tests unitaires et 15 tests d'intégration réussis (PostgreSQL 16.14 réel, jetable), 0 échec, en local et dans la CI GitHub.
+- Couverture (unitaires + intégration) : 97,6 % des instructions, 99,8 % des lignes ; 94,5 % sur le nouveau code selon SonarCloud.
+- Quality Gate SonarCloud de la PR #80 validé : fiabilité A, sécurité A, maintenabilité A, 0 % de duplication.
 - Migrations rejouées sur une base créée avec l'ancien schéma.
 - Démarrage réel vérifié (refus, disponibilité, arrêt propre).
 - Build de production du frontend réussi.
@@ -94,7 +95,7 @@ Statuts : **Corrigé** · **Partiel** (le code est corrigé, une action manuelle
 | P21 | Faible | `routes/transactions.js` | `/stats/:userId` et `/notifications/:userId` risquaient d'être captés par `/:userId`. | Routes spécifiques déclarées avant la route générique. | `routes.test.js` « /stats/:userId est traité par le gestionnaire de statistiques », « /notifications… » | Corrigé |
 | P22 | Faible | ensemble | Inventaire des routes et des méthodes. | Matrice complète (section C et `API.md`). Comparée à tous les appels du frontend (`maquette.tsx`, `login`, `questionnaire`, `budgets`) : tous présents. Route inconnue → 404 JSON. PATCH → 404 (401 sans session sous les préfixes privés). | `routes.test.js` (23 routes privées → 401, route inexistante, PATCH) | Corrigé (pas d'OpenAPI, voir E10) |
 | P23 | Faible | `/health` | 200 même sans base. | `/health` = processus vivant ; `/health/ready` = base joignable (503 sans détail). `HEALTHCHECK` Docker sur `/ready`. Le serveur n'écoute qu'une fois la base prête. | `routes.test.js` « Santé » (3 tests) | Corrigé |
-| P24 | Moyenne | `__tests__/` | Tests insuffisants. | 224 tests : authentification, autorisation avec deux utilisateurs, validation, routes, erreurs, CORS, configuration, données héritées, intégration sur une vraie base. | section D | Corrigé |
+| P24 | Moyenne | `__tests__/` | Tests insuffisants. | 258 tests : authentification, autorisation avec deux utilisateurs, validation, routes, erreurs, CORS, configuration, démarrage, accès base, données héritées, intégration sur une vraie base. | section D | Corrigé |
 | P25 | Moyenne | `app.js` | Helmet et CORS avec credentials. | Helmet conservé (CSP, HSTS…), `x-powered-by` désactivé, liste blanche CORS, OPTIONS → 204, aucun en-tête CORS pour une origine inconnue. | `routes.test.js` « CORS, CSRF et en-têtes » (5 tests) | Corrigé |
 
 ### Problèmes trouvés pendant l'audit
@@ -115,6 +116,8 @@ Statuts : **Corrigé** · **Partiel** (le code est corrigé, une action manuelle
 | N12 | Faible | `__tests__/` | Tests instables sous macOS : supertest écoute sur `::` et se connecte à `127.0.0.1` ; un autre service local (PostgreSQL, JVM…) sur le même port éphémère reçoit la requête (`Parse Error`, ou blocage de plus de 10 min). | Serveur de test lié à `127.0.0.1` (`helpers/server.js`). | avant : environ 1 échec sur 10 ; après : 30/30 | Corrigé |
 | N13 | Moyenne | `backend/package-lock.json` | `cross-spawn` critique (outillage de développement), `glob`/`minimatch` (jest), `qs` (Express). | `npm audit fix` (non cassant). | `npm ci` OK ; tests OK | Corrigé (`qs` résiduel, E8) |
 | N14 | Faible | `questionnaire.tsx` | URL de repli sans `/api`. | Corrigée. | `tsc` | Corrigé |
+| N15 | Moyenne | `app.js`, `dockerfile`, `maquette.tsx` | Relevés par SonarCloud sur la PR : injection de fausses lignes de log (S5145) ; `npm ci` exécutant les scripts des dépendances (S6505) ; 14 promesses non gérées, `parseFloat` global, `autoFocus` sur 5 formulaires (fiabilité C). | Log sur une seule ligne ; `npm ci --ignore-scripts` (aucune dépendance de production n'a de script ni de module natif, vérifié) ; `void` sur les rafraîchissements ; `Number.parseFloat` ; `Modal` avec `role="dialog"` et focus sur le premier champ à l'ouverture. | `routes.test.js` (journal) ; Quality Gate A/A/A | Corrigé (modale non testée dans un navigateur) |
+| N16 | Moyenne | `sonar-project.properties`, CI | Le code de test était compté comme code de production ; les tests d'intégration n'entraient pas dans la couverture ; démarrage (`index.js`), `db.js` et script d'import non testés automatiquement. | Code de test exclu des sources ; intégration dans le passage de couverture ; `index.js` et script à dépendances injectées et testés ; `db.test.js`. Le frontend, sans outillage de test, est exclu du **calcul de couverture** uniquement (il reste analysé). | `index.test.js`, `db.test.js`, `importScript.test.js` | Corrigé (tests frontend : TECH-05) |
 
 ---
 
@@ -124,7 +127,7 @@ Statuts : **Corrigé** · **Partiel** (le code est corrigé, une action manuelle
 
 | Fichier | Raison | Principales corrections | Impact frontend |
 |---|---|---|---|
-| `backend/index.js` | Point d'entrée | Plus aucune route ; `dotenv` en développement ; écoute après la base ; arrêt propre ; erreurs de démarrage claires | aucun |
+| `backend/index.js` | Point d'entrée | Plus aucune route ; `dotenv` en développement ; écoute après la base ; arrêt propre ; erreurs de démarrage claires ; dépendances injectées (testé) | aucun |
 | `backend/app.js` (nouveau) | Configuration Express testable | Helmet, CORS, CSRF, `X-Request-Id`, rate limiting, `no-store`, montage unique des routeurs, 404 et erreurs JSON | aucun |
 | `backend/config.js` (nouveau) | Configuration centrale | Secrets obligatoires et forts, base obligatoire en production, cookies, proxy, limites | aucun |
 | `backend/db.js` | Connexion | Plus de MongoDB ; ping ; attente de la base ; migrations ; DATE en texte ; fermeture | les dates deviennent `AAAA-MM-JJ` (adapté) |
@@ -137,22 +140,22 @@ Statuts : **Corrigé** · **Partiel** (le code est corrigé, une action manuelle
 | `backend/models/Report.js`, `APP/MY_budget/db.js` | Supprimés | Modèle Mongoose et ancien `db.js` racine inutilisés | rapports : `id` / `created_at` au lieu de `_id` / `createdAt` (adapté) |
 | `backend/scripts/import-mongo-reports.js` (nouveau) | Reprise des données | CLI de simulation et d'import | aucun |
 | `backend/package.json`, `package-lock.json` | Dépendances | − `mongoose`, + `zod` ; scripts de test ; `npm audit fix` | aucun |
-| `backend/dockerfile`, `backend/.dockerignore` | Image | Node 22, `npm ci --omit=dev`, utilisateur non root, `HEALTHCHECK /ready`, tests et `.env` exclus | aucun |
+| `backend/dockerfile`, `backend/.dockerignore` | Image | Node 22, `npm ci --omit=dev --ignore-scripts`, utilisateur non root, `HEALTHCHECK /ready`, tests et `.env` exclus | aucun |
 | `backend/.env.example` (nouveau) | Développement local | Clés attendues, sans valeur | aucun |
-| `backend/__tests__/*` | Tests | 7 suites ; les 4 anciennes suites (ancien modèle) sont remplacées | aucun |
+| `backend/__tests__/*` | Tests | 10 suites ; les 4 anciennes suites (ancien modèle) sont remplacées | aucun |
 | `backend/API.md`, `backend/MIGRATION-MONGO.md` (nouveaux) | Documentation | Contrat, matrice, procédure de déploiement | aucun |
 
 ### Frontend et infrastructure
 
 | Fichier | Raison | Principales corrections | Impact frontend |
 |---|---|---|---|
-| `frontend/src/app/maquette.tsx` | Contrat d'API | `credentials: 'include'` partout ; `apiFetch` (renouvellement automatique sur 401) ; plus de `userId` ; mot de passe actuel demandé ; déconnexion côté serveur ; `escapeHtml` ; `fmtDate` | comportement identique pour l'utilisateur ; la modification d'email ou de mot de passe demande le mot de passe actuel |
+| `frontend/src/app/maquette.tsx` | Contrat d'API | `credentials: 'include'` partout ; `apiFetch` (renouvellement automatique sur 401) ; plus de `userId` ; mot de passe actuel demandé ; déconnexion côté serveur ; `escapeHtml` ; `fmtDate` ; promesses gérées ; `Modal` accessible | comportement identique pour l'utilisateur ; la modification d'email ou de mot de passe demande le mot de passe actuel |
 | `frontend/src/app/login/page.tsx` | Énumération, politique | Message 401 unique ; règle du mot de passe à l'inscription | — |
 | `frontend/src/app/questionnaire.tsx` | Contrat | `revenusMensuels` ; plus de `userId` ; URL de repli | — |
 | `frontend/src/app/privacy/page.tsx` | Exactitude | Plus de mention de MongoDB | — |
 | `frontend/package.json`, `package-lock.json` | Sécurité | `next` 15.5.29 ; − `git`, `brew`, `tailwind` | rebuild |
 | `docker-compose.yml` (racine et `APP/MY_budget`), `APP/MY_budget/.env.example` | Modèles | Secrets via `.env` obligatoires, ports liés à `127.0.0.1`, plus de MongoDB, annotés « modèle » | — |
-| `.github/workflows/sonarcloud.yml` | CI | Service PostgreSQL jetable et step « Integration tests » ; Node 22 (comme l'image Docker) | — |
+| `.github/workflows/sonarcloud.yml`, `sonar-project.properties` | CI | Service PostgreSQL jetable ; tests unitaires et d'intégration dans le même passage de couverture ; Node 22 (comme l'image Docker) ; code de test hors des sources ; frontend hors du calcul de couverture | — |
 | `APP/MY_budget/.gitignore` | Hygiène | `!.env.example`, `backend/coverage/` | — |
 | `README.md` | Exactitude | Stack : PostgreSQL seul | — |
 | `APP/MY_budget/AUDIT-SECURITE.md` | Livrable | Ce rapport | — |
@@ -205,15 +208,17 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 
 | Commande | Résultat |
 |---|---|
-| `npx jest` (×30, délai max 45 s) | 30/30 exécutions réussies ; chacune : **209 réussis, 0 échec**, 15 ignorés (intégration) |
-| `npx jest --coverage` | instructions 95,76 % · branches 84,32 % · fonctions 97 % · lignes 98,88 % |
-| `INTEGRATION_DB=1 … npm run test:integration` (PostgreSQL 16.14 jetable, base `smart_budget_test`) | **15/15 réussis**, sur 3 exécutions |
+| `npx jest` (×30, délai max 45 s, avant les suites `index`, `db`, `importScript`) | 30/30 exécutions réussies |
+| `npx jest` (suites unitaires actuelles) | **243 réussis, 0 échec**, 15 ignorés (intégration) |
+| `INTEGRATION_DB=1 … npx jest --coverage` (PostgreSQL 16.14 jetable, base `smart_budget_test`) | **258/258 réussis** ; instructions 97,58 % · branches 85,79 % · fonctions 97,56 % · lignes 99,83 % |
 | Base créée avec le `init.sql` d'origine et des données héritées synthétiques, puis nouveau `runMigrations` ×2 | aucune erreur ; connexion avec un email en casse mixte, ancien profil relu, `label` → `name`, dates `AAAA-MM-JJ`, export OK |
 | `node scripts/import-mongo-reports.js` sur cette base (sans `--apply`, `--apply`, `--apply`, entrée standard) | simulation : 0 écriture ; import : 1 ; réimport : 0 (« déjà importés : 1 ») ; 2 rejets attendus |
 | `node index.js` sans secret / avec l'ancien secret public | code 1, message explicite, aucune valeur affichée |
 | `node index.js` avec une base indisponible | 10 tentatives (28 s), aucun port ouvert, code 1 |
 | `node index.js` normal, puis `curl` | `/health/ready` 200 ; route privée 401 avec `no-store`, CSP, HSTS ; SIGTERM → code 0 |
-| CI GitHub Actions sur la PR #80 (`sonarcloud.yml`, Node 22, PostgreSQL 16 en service) | unitaires : **209 réussis** ; intégration : **15/15** ; seul le step « SonarQube Scan » échoue (HTTP 403 sur le jeton, problème antérieur, voir E13) |
+| CI GitHub Actions sur la PR #80 (`sonarcloud.yml`, Node 22, PostgreSQL 16 en service), commit `378f6e5` | **258/258 réussis** ; « SonarQube Scan » réussi (jeton renouvelé) |
+| Quality Gate SonarCloud de la PR #80 | **OK** : fiabilité A, sécurité A, maintenabilité A, couverture du nouveau code 94,5 % (≥ 80 %), duplication 0 %, hotspots revus 100 % |
+| `node index.js` et `node scripts/import-mongo-reports.js` après la refonte testable | démarrage, `/health/ready` 200, SIGTERM → 0 ; script : simulation OK, sans argument → code 2 |
 | `npm ci --omit=dev --dry-run` (backend) | lockfile cohérent |
 | `node --check` sur tous les fichiers JS du backend | OK |
 | `npx tsc --noEmit` (frontend) | 0 erreur |
@@ -225,9 +230,9 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 - Tout test contre la production : volontairement.
 - Lint du frontend : la configuration ESLint du dossier parent `APP/MY_budget` échoue à se charger. C'est antérieur à cet audit et cela ne bloque pas le build.
 - Build des images Docker.
-- Tests navigateur de bout en bout : aucun outillage (ticket TECH-05).
+- Tests navigateur de bout en bout : aucun outillage (ticket TECH-05). En particulier, le focus de la nouvelle `Modal` n'a pas été vérifié dans un navigateur (build et typage seulement).
 
-**Dépendances externes pour l'intégration** : un PostgreSQL ≥ 14 jetable dont le nom de base se termine par `_test` (garde-fou dans le test). En CI, le workflow `sonarcloud.yml` fournit ce service et lance `npm run test:integration` à chaque PR ; la commande a été simulée localement avec les mêmes variables (15/15).
+**Dépendances externes pour l'intégration** : un PostgreSQL ≥ 14 jetable dont le nom de base se termine par `_test` (garde-fou dans le test). En CI, le workflow `sonarcloud.yml` fournit ce service et exécute les tests d'intégration dans le même passage que la couverture, à chaque PR.
 
 **Incident de test** : avant le correctif N12, environ 1 exécution sur 10 échouait (`Parse Error`) ou bloquait. La cause (conflit de port avec des services locaux) a été établie et corrigée ; aucun échec sur les 30 exécutions suivantes.
 
@@ -249,5 +254,5 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 | E10 | Spécification OpenAPI | non produite (matrice Markdown à la place) | aucun | ticket DOC-01 si Swagger est souhaité | `API.md` |
 | E11 | Lint du frontend | configuration ESLint du dossier parent cassée (antérieur) | aucun en exécution | corriger `APP/MY_budget/eslint.config.mjs` ou ajouter une configuration propre au frontend | frontend |
 | E12 | Tickets #55 (BUG-02) et #58 (SEC-03) fermés, mais correctifs absents de `main` | leurs correctifs (`middleware/ownership.js`, contrôleurs) n'existent que sur `develop` ; la PR #68 `develop` → `main` est ouverte et en retard de 103 commits | `main`, déployée en production, restait vulnérable alors que les tickets indiquaient le contraire | ne pas fusionner #68 telle quelle (conflits massifs, architecture concurrente) ; la présente PR remplace ces correctifs sur `main` | GitHub |
-| E13 | Analyse SonarCloud en échec | `SONAR_TOKEN` refusé par SonarCloud (HTTP 403) depuis le 1er octobre 2026 (déjà en échec sur `5a4d7c4`) | plus d'analyse de qualité ni de Quality Gate ; les tests de la CI passent | régénérer un jeton sur sonarcloud.io et mettre à jour le secret `SONAR_TOKEN` du dépôt | GitHub, paramètres du dépôt |
+| E13 | ~~Analyse SonarCloud en échec~~ **Résolu le 1er décembre 2026** | `SONAR_TOKEN` refusé (HTTP 403) depuis le 1er octobre 2026 | — | jeton régénéré et secret mis à jour ; scan et Quality Gate au vert | — |
 | E14 | Commit local non poussé `61df64c` | contient `OSINT.md` (export OCR de *Dracula*, 22 000 lignes, hors sujet) et le dossier coverage | publication involontaire si poussé | non inclus dans la PR ; à supprimer localement (`git reset --soft HEAD~1`) ou à conserver hors dépôt | dépôt local |

@@ -1,40 +1,26 @@
+# MODÈLE de référence : la production utilise /opt/mysmartbudget/docker-compose.yml
+# et son .env sur le serveur (voir APP/MY_budget/backend/MIGRATION-MONGO.md, étape 1).
+# Les secrets ne sont JAMAIS écrits ici : ils viennent du fichier .env placé à côté
+# de ce fichier sur le serveur (non versionné). Voir .env.example.
+# Docker Compose refuse de démarrer si une variable obligatoire manque.
 services:
   postgres:
     image: postgres:16-alpine
     container_name: smart-budget-postgres
     environment:
-      POSTGRES_USER: smart_user
-      POSTGRES_PASSWORD: smart_password
-      POSTGRES_DB: smart_budget
+      POSTGRES_USER: ${DB_USER:-smart_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD manquant dans .env}
+      POSTGRES_DB: ${DB_NAME:-smart_budget}
+    # Base joignable uniquement depuis la machine (et le réseau Docker), jamais depuis Internet.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - smart-budget-network
     restart: always
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U smart_user -d smart_budget"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  mongodb:
-    image: mongo:7
-    container_name: smart-budget-mongodb
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: smart_user
-      MONGO_INITDB_ROOT_PASSWORD: smart_password
-      MONGO_INITDB_DATABASE: smart_budget
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongodb_data:/data/db
-    networks:
-      - smart-budget-network
-    restart: always
-    healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-smart_user} -d ${DB_NAME:-smart_budget}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -42,21 +28,25 @@ services:
   backend:
     image: abedel/my-smart-budget-backend:latest
     container_name: smart-budget-backend
+    # Uniquement derrière nginx : si le port était public, X-Forwarded-For
+    # pourrait être falsifié pour contourner le rate limiting.
     ports:
-      - "5001:5000"
+      - "127.0.0.1:5001:5000"
     environment:
       NODE_ENV: production
       PORT: 5000
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_USER: smart_user
-      DB_PASSWORD: smart_password
-      DB_NAME: smart_budget
-      MONGO_URI: mongodb://smart_user:smart_password@mongodb:27017/smart_budget?authSource=admin
+      DB_USER: ${DB_USER:-smart_user}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD manquant dans .env}
+      DB_NAME: ${DB_NAME:-smart_budget}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant dans .env}
+      REFRESH_SECRET: ${REFRESH_SECRET:?REFRESH_SECRET manquant dans .env}
+      FRONTEND_URL: https://smarterbudget.net,https://www.smarterbudget.net
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "1"
     depends_on:
       postgres:
-        condition: service_healthy
-      mongodb:
         condition: service_healthy
     networks:
       - smart-budget-network
@@ -66,10 +56,11 @@ services:
     image: abedel/my-smart-budget-frontend:latest
     container_name: smart-budget-frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_API_URL: https://smarterbudget.net/api
+      API_URL: http://backend:5000
     depends_on:
       - backend
     networks:
@@ -78,7 +69,6 @@ services:
 
 volumes:
   postgres_data:
-  mongodb_data:
 
 networks:
   smart-budget-network:

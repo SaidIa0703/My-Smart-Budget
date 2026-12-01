@@ -1,56 +1,44 @@
 const express = require('express');
 const { db } = require('../db');
 const authenticate = require('../middleware/authenticate');
+const requireSelf = require('../middleware/requireSelf');
+const ownerGuard = require('../middleware/ownerGuard');
+const validate = require('../middleware/validate');
+const schemas = require('../schemas');
+const { asyncHandler, notFound } = require('../lib/errors');
+
 const router = express.Router();
+router.use(authenticate);
 
-router.get('/:userId', async (req, res) => {
-  try {
-    const objectifs = await db.any('SELECT * FROM objectifs WHERE user_id = $1 ORDER BY created_at DESC', [req.params.userId]);
-    res.json(objectifs);
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+router.get('/:userId', requireSelf, asyncHandler(async (req, res) => {
+  const objectifs = await db.any('SELECT * FROM objectifs WHERE user_id = $1 ORDER BY created_at DESC', [req.user.userId]);
+  res.json(objectifs);
+}));
 
-router.post('/', async (req, res) => {
-  const { user_id, name, icon, target, current_amount, deadline } = req.body;
-  try {
-    const obj = await db.one(
-      'INSERT INTO objectifs (user_id, name, icon, target, current_amount, deadline) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
-      [user_id, name, icon || '🎯', target, current_amount || 0, deadline || null]
-    );
-    res.status(201).json(obj);
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+router.post('/', validate(schemas.objectif), asyncHandler(async (req, res) => {
+  const { name, icon, target, current_amount, deadline } = req.body;
+  const obj = await db.one(
+    'INSERT INTO objectifs (user_id, name, icon, target, current_amount, deadline) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+    [req.user.userId, name, icon || '🎯', target, current_amount ?? 0, deadline]
+  );
+  res.status(201).json(obj);
+}));
 
-router.put('/:id', authenticate, async (req, res) => {
-  try {
-    const existing = await db.oneOrNone('SELECT user_id FROM objectifs WHERE id = $1', [req.params.id]);
-    if (!existing) return res.status(404).json({ message: 'Objectif introuvable' });
-    if (existing.user_id !== req.user.userId) return res.status(403).json({ message: 'Accès interdit' });
-    const { name, icon, target, current_amount, deadline } = req.body;
-    const obj = await db.one(
-      'UPDATE objectifs SET name=$1, icon=$2, target=$3, current_amount=$4, deadline=$5, updated_at=NOW() WHERE id=$6 RETURNING *',
-      [name, icon, target, current_amount, deadline || null, req.params.id]
-    );
-    res.json(obj);
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+router.put('/:id', ownerGuard('objectifs', 'Objectif'), validate(schemas.objectif), asyncHandler(async (req, res) => {
+  const { name, icon, target, current_amount, deadline } = req.body;
+  const obj = await db.oneOrNone(
+    `UPDATE objectifs SET name = $1, icon = $2, target = $3, current_amount = $4, deadline = $5, updated_at = NOW()
+     WHERE id = $6 AND user_id = $7 RETURNING *`,
+    [name, icon || '🎯', target, current_amount ?? 0, deadline, req.params.id, req.user.userId]
+  );
+  if (!obj) throw notFound('Objectif introuvable');
+  res.json(obj);
+}));
 
-router.delete('/:id', authenticate, async (req, res) => {
-  try {
-    const existing = await db.oneOrNone('SELECT user_id FROM objectifs WHERE id = $1', [req.params.id]);
-    if (!existing) return res.status(404).json({ message: 'Objectif introuvable' });
-    if (existing.user_id !== req.user.userId) return res.status(403).json({ message: 'Accès interdit' });
-    await db.none('DELETE FROM objectifs WHERE id = $1', [req.params.id]);
-    res.json({ message: 'Objectif supprimé' });
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+router.delete('/:id', ownerGuard('objectifs', 'Objectif'), asyncHandler(async (req, res) => {
+  const result = await db.result('DELETE FROM objectifs WHERE id = $1 AND user_id = $2', [req.params.id, req.user.userId]);
+  if (result.rowCount === 0) throw notFound('Objectif introuvable');
+  res.json({ message: 'Objectif supprimé' });
+}));
 
 module.exports = router;

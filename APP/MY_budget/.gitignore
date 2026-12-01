@@ -47,3 +47,7 @@ dist/
 build/
 .env
 .env.*
+!.env.example
+
+# Rapports de couverture Jest : régénérés par la CI (SonarCloud)
+backend/coverage/

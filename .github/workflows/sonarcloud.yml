@@ -9,6 +9,21 @@ jobs:
   sonarqube:
     name: SonarQube
     runs-on: ubuntu-latest
+    # PostgreSQL jetable pour les tests d'intégration (détruit à la fin du job).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: smart_test
+          POSTGRES_DB: smart_budget_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smart_test -d smart_budget_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,9 +31,18 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Install dependencies and run tests with coverage
+          # Même version majeure que l'image Docker de production (node:22-alpine)
+          node-version: 22
+      # Tests unitaires ET d'intégration (base jetable ci-dessus) dans le même passage :
+      # la couverture envoyée à SonarCloud inclut le code exercé sur une vraie base.
+      - name: Install dependencies and run tests with coverage (unit + PostgreSQL integration)
         working-directory: APP/MY_budget/backend
+        env:
+          INTEGRATION_DB: "1"
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_USER: smart_test
+          DB_NAME: smart_budget_test
         run: |
           npm install
           npm run test:coverage

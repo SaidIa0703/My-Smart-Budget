@@ -1,6 +1,6 @@
 'use client';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, BarChart, CartesianGrid, XAxis, YAxis, Bar } from 'recharts';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
 import {
   Target, Settings, Plus, Home, Receipt,
   Wallet, User, ChevronRight, X, ArrowUpRight, ArrowDownRight,
@@ -9,6 +9,33 @@ import {
 import Questionnaire from './questionnaire';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
+
+// Requête vers l'API avec les cookies. Sur un 401 (jeton d'accès expiré après
+// 15 min), tente une seule fois de renouveler la session puis rejoue la requête.
+let refreshing: Promise<boolean> | null = null;
+const apiFetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
+  const opts: RequestInit = { ...init, credentials: 'include' };
+  const res = await fetch(url, opts);
+  if (res.status !== 401) return res;
+  if (!refreshing) {
+    refreshing = fetch(`${API}/auth/refresh`, { method: 'POST', credentials: 'include' })
+      .then(r => r.ok).catch(() => false).finally(() => { refreshing = null; });
+  }
+  return (await refreshing) ? fetch(url, opts) : res;
+};
+
+// Texte inséré dans le HTML de l'export PDF (fenêtre de même origine) : échappé,
+// sinon un libellé comme "<img src=x onerror=...>" s'y exécuterait.
+const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string
+));
+
+// Les colonnes DATE arrivent au format "AAAA-MM-JJ" : affichage JJ/MM/AAAA sans
+// passer par new Date(), qui interprète la valeur en UTC et peut reculer d'un jour.
+const fmtDate = (d?: string | null) => {
+  const [y, m, day] = String(d ?? '').slice(0, 10).split('-');
+  return y && m && day ? `${day}/${m}/${y}` : '';
+};
 const CATEGORIES = ['Alimentation','Transport','Loisirs','Abonnements','Santé','Revenus','Logement','Autres'];
 const CAT_ICONS: Record<string,string> = { Alimentation:'🛒',Transport:'🚗',Loisirs:'🎮',Abonnements:'📱',Santé:'⚕️',Revenus:'💰',Logement:'🏠',Autres:'💸' };
 const COLORS = ['#FF6B6B','#4ECDC4','#45B7D1','#96CEB4','#FFEAA7','#DDA0DD','#F0E68C','#98D8C8'];
@@ -16,17 +43,30 @@ const GOAL_ICONS = ['🎯','🏠','✈️','🚗','💍','🎓','💻','🏖️'
 
 // ─── COMPOSANTS STABLES (hors du composant principal) ─────────────────────────
 
-const Modal = ({ title, onClose, children }: { title:string; onClose:()=>void; children:React.ReactNode }) => (
-  <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
-    <div className="bg-white rounded-3xl p-6 shadow-2xl w-full max-w-md my-4">
-      <div className="flex justify-between items-center mb-6">
-        <h2 className="text-xl font-bold text-gray-900">{title}</h2>
-        <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-xl text-gray-600"><X size={20}/></button>
+// Fenêtre modale accessible : rôle dialog relié à son titre. À l'ouverture (une
+// seule fois, pas à chaque rendu), le focus va au premier champ, comme le recommande
+// le guide WAI-ARIA, au lieu d'un attribut autoFocus sur chaque formulaire.
+const Modal = ({ title, onClose, children }: { title:string; onClose:()=>void; children:React.ReactNode }) => {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const panel = panelRef.current;
+    const firstField = panel?.querySelector<HTMLElement>('input, select, textarea');
+    (firstField ?? panel)?.focus();
+  }, []);
+  return (
+    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+        className="bg-white rounded-3xl p-6 shadow-2xl w-full max-w-md my-4 focus:outline-none">
+        <div className="flex justify-between items-center mb-6">
+          <h2 id={titleId} className="text-xl font-bold text-gray-900">{title}</h2>
+          <button onClick={onClose} aria-label="Fermer" className="p-2 hover:bg-gray-100 rounded-xl text-gray-600"><X size={20}/></button>
+        </div>
+        {children}
       </div>
-      {children}
     </div>
-  </div>
-);
+  );
+};
 
 const inputCls = "w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 bg-white placeholder-gray-400 text-base";
 const selectCls = "w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 bg-white text-base";
@@ -37,7 +77,7 @@ const TxModal = ({ title, form, setForm, onSubmit, onClose }: any) => (
   <Modal title={title} onClose={onClose}>
     <form onSubmit={onSubmit} className="space-y-4">
       <input className={inputCls} type="text" placeholder="Description (ex: Courses Carrefour)" value={form.name}
-        onChange={e => setForm((p:any) => ({...p, name: e.target.value}))} required autoFocus />
+        onChange={e => setForm((p:any) => ({...p, name: e.target.value}))} required />
       <select className={selectCls} value={form.category} onChange={e => setForm((p:any) => ({...p, category: e.target.value}))} required>
         <option value="">Sélectionner une catégorie</option>
         {CATEGORIES.map(c => <option key={c} value={c}>{CAT_ICONS[c]} {c}</option>)}
@@ -65,7 +105,7 @@ const BudgetModal = ({ title, form, setForm, onSubmit, onClose }: any) => (
         {CATEGORIES.filter(c => c !== 'Revenus').map(c => <option key={c} value={c}>{CAT_ICONS[c]} {c}</option>)}
       </select>
       <input className={inputCls} type="number" placeholder="Limite mensuelle (€)" value={form.limit}
-        onChange={e => setForm((p:any) => ({...p, limit: e.target.value}))} step="0.01" required autoFocus />
+        onChange={e => setForm((p:any) => ({...p, limit: e.target.value}))} step="0.01" required />
       <button type="submit" className={btnPrimary}>Enregistrer</button>
     </form>
   </Modal>
@@ -76,7 +116,7 @@ const GoalModal = ({ title, form, setForm, onSubmit, onClose }: any) => (
   <Modal title={title} onClose={onClose}>
     <form onSubmit={onSubmit} className="space-y-4">
       <input className={inputCls} type="text" placeholder="Nom de l'objectif (ex: Voyage Japon)" value={form.name}
-        onChange={e => setForm((p:any) => ({...p, name: e.target.value}))} required autoFocus />
+        onChange={e => setForm((p:any) => ({...p, name: e.target.value}))} required />
       <div className="grid grid-cols-2 gap-3">
         <input className={inputCls} type="number" placeholder="Objectif €" value={form.target}
           onChange={e => setForm((p:any) => ({...p, target: e.target.value}))} step="0.01" required />
@@ -124,21 +164,26 @@ const CookieBanner = ({ onAccept, onDecline }: { onAccept: () => void; onDecline
 );
 
 // ─── MODALS RGPD ──────────────────────────────────────────────────────────────
-const EditProfileModal = ({ form, setForm, onSubmit, onClose }: any) => (
+const EditProfileModal = ({ form, setForm, currentEmail, onSubmit, onClose }: any) => (
   <Modal title="Modifier mes informations" onClose={onClose}>
     <form onSubmit={onSubmit} className="space-y-4">
       <input className={inputCls} type="text" placeholder="Nom complet" value={form.name}
-        onChange={e => setForm((p:any) => ({...p, name: e.target.value}))} autoFocus />
+        onChange={e => setForm((p:any) => ({...p, name: e.target.value}))} />
       <input className={inputCls} type="email" placeholder="Nouvelle adresse email" value={form.email}
         onChange={e => setForm((p:any) => ({...p, email: e.target.value}))} />
       <input className={inputCls} type="password" placeholder="Nouveau mot de passe (laisser vide = inchangé)" value={form.password}
-        onChange={e => setForm((p:any) => ({...p, password: e.target.value}))} minLength={6} />
+        onChange={e => setForm((p:any) => ({...p, password: e.target.value}))} minLength={8} />
+      {((form.email && form.email !== currentEmail) || form.password) && (
+        <input className={inputCls} type="password" placeholder="Mot de passe actuel (obligatoire pour changer email ou mot de passe)" value={form.currentPassword}
+          onChange={e => setForm((p:any) => ({...p, currentPassword: e.target.value}))} required autoComplete="current-password" />
+      )}
+      <p className="text-xs text-gray-500">Mot de passe : 8 caractères minimum, avec une majuscule, une minuscule et un chiffre.</p>
       <button type="submit" className={btnPrimary}>Enregistrer les modifications</button>
     </form>
   </Modal>
 );
 
-const DeleteAccountModal = ({ userEmail, confirm, setConfirm, onDelete, onClose }: any) => (
+const DeleteAccountModal = ({ userEmail, confirm, setConfirm, password, setPassword, onDelete, onClose }: any) => (
   <Modal title="Supprimer mon compte" onClose={onClose}>
     <div className="space-y-4">
       <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex gap-3">
@@ -147,8 +192,10 @@ const DeleteAccountModal = ({ userEmail, confirm, setConfirm, onDelete, onClose 
       </div>
       <p className="text-sm text-gray-600">Pour confirmer, saisissez votre email : <span className="font-bold">{userEmail}</span></p>
       <input className={inputCls} type="email" placeholder={userEmail} value={confirm}
-        onChange={e => setConfirm(e.target.value)} autoFocus />
-      <button onClick={onDelete} disabled={confirm !== userEmail}
+        onChange={e => setConfirm(e.target.value)} />
+      <input className={inputCls} type="password" placeholder="Votre mot de passe" value={password}
+        onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
+      <button onClick={onDelete} disabled={confirm !== userEmail || !password}
         className="w-full py-3 bg-gradient-to-r from-red-500 to-pink-500 text-white rounded-xl font-semibold disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity">
         Supprimer définitivement mon compte
       </button>
@@ -221,8 +268,9 @@ const MySmartBudget = () => {
 
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
-  const [profileEditForm, setProfileEditForm] = useState({ name: '', email: '', password: '' });
+  const [profileEditForm, setProfileEditForm] = useState({ name: '', email: '', password: '', currentPassword: '' });
   const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [rgpdMsg, setRgpdMsg] = useState('');
   const [cookieConsent, setCookieConsent] = useState<null | boolean>(null);
 
@@ -238,7 +286,7 @@ const MySmartBudget = () => {
 
     // Vérifier le profil en base de données en priorité
     // Ainsi le questionnaire ne s'affiche plus après chaque déconnexion
-    fetch(`${API}/profile/${u.id}`, { credentials: 'include' })
+    apiFetch(`${API}/profile/${u.id}`, { credentials: 'include' })
       .then(r => r.json())
       .then(data => {
         if (data.exists && data.profile) {
@@ -271,50 +319,50 @@ const MySmartBudget = () => {
 
   useEffect(() => {
     if (user && screen === 'dashboard') {
-      fetchTransactions(); fetchBudgets(); fetchObjectifs(); fetchReports();
+      void fetchTransactions(); void fetchBudgets(); void fetchObjectifs(); void fetchReports();
     }
   }, [user, screen]);
 
   // ─── API ─────────────────────────────────────────────────────────────────
   const fetchTransactions = async () => {
     try {
-      const res = await fetch(`${API}/transactions/${user?.id}`);
+      const res = await apiFetch(`${API}/transactions/${user?.id}`, { credentials:'include' });
       if (res.ok) setTransactions(await res.json());
     } catch {} finally { setLoading(false); }
   };
 
   const fetchBudgets = async () => {
     try {
-      const res = await fetch(`${API}/budgets/${user?.id}`, { credentials:'include' });
+      const res = await apiFetch(`${API}/budgets/${user?.id}`, { credentials:'include' });
       if (res.ok) setBudgets(await res.json());
     } catch {}
   };
 
   const fetchObjectifs = async () => {
     try {
-      const res = await fetch(`${API}/objectifs/${user?.id}`, { credentials:'include' });
+      const res = await apiFetch(`${API}/objectifs/${user?.id}`, { credentials:'include' });
       if (res.ok) setGoals(await res.json());
     } catch {}
   };
 
   const fetchReports = async () => {
     try {
-      const res = await fetch(`${API}/reports/${user?.id}`, { credentials:'include' });
+      const res = await apiFetch(`${API}/reports/${user?.id}`, { credentials:'include' });
       if (res.ok) setReports(await res.json());
     } catch {}
   };
 
   const handleAddTx = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch(`${API}/transactions/add`, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ userId: user?.id, ...txForm, amount: parseFloat(txForm.amount) })
+    const res = await apiFetch(`${API}/transactions/add`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include',
+      body: JSON.stringify({ ...txForm, amount: Number.parseFloat(txForm.amount) })
     }).catch(() => null);
     if (res?.ok) {
       const data = await res.json();
       setShowAddTx(false);
       setTxForm({ name:'', category:'', amount:'', date: new Date().toISOString().split('T')[0] });
-      fetchTransactions();
+      void fetchTransactions();
       if (data.alert) {
         setBudgetAlert(data.alert);
         setTimeout(() => setBudgetAlert(null), 6000);
@@ -324,73 +372,79 @@ const MySmartBudget = () => {
 
   const handleEditTx = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch(`${API}/transactions/${editingTx?.id}`, {
-      method:'PUT', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ ...txForm, amount: parseFloat(txForm.amount) })
+    const res = await apiFetch(`${API}/transactions/${editingTx?.id}`, {
+      method:'PUT', headers:{'Content-Type':'application/json'}, credentials:'include',
+      body: JSON.stringify({ ...txForm, amount: Number.parseFloat(txForm.amount) })
     }).catch(() => null);
-    if (res?.ok) { setEditingTx(null); fetchTransactions(); }
+    if (res?.ok) { setEditingTx(null); void fetchTransactions(); }
   }, [txForm, editingTx]);
 
   const handleDeleteTx = async (id:number) => {
-    const res = await fetch(`${API}/transactions/${id}`, { method:'DELETE' }).catch(() => null);
-    if (res?.ok) fetchTransactions();
+    const res = await apiFetch(`${API}/transactions/${id}`, { method:'DELETE', credentials:'include' }).catch(() => null);
+    if (res?.ok) void fetchTransactions();
   };
 
   const handleAddBudget = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch(`${API}/budgets`, {
+    const res = await apiFetch(`${API}/budgets`, {
       method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include',
-      body: JSON.stringify({ user_id: user?.id, category: budgetForm.category, limit: parseFloat(budgetForm.limit) })
+      body: JSON.stringify({ category: budgetForm.category, limit: Number.parseFloat(budgetForm.limit) })
     }).catch(() => null);
-    if (res?.ok) { setShowAddBudget(false); setBudgetForm({ category:'', limit:'' }); fetchBudgets(); }
+    if (res?.ok) { setShowAddBudget(false); setBudgetForm({ category:'', limit:'' }); void fetchBudgets(); }
   }, [budgetForm, user]);
 
   const handleEditBudget = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch(`${API}/budgets/${editingBudget?.id}`, {
+    const res = await apiFetch(`${API}/budgets/${editingBudget?.id}`, {
       method:'PUT', headers:{'Content-Type':'application/json'}, credentials:'include',
-      body: JSON.stringify({ category: budgetForm.category, limit: parseFloat(budgetForm.limit) })
+      body: JSON.stringify({ category: budgetForm.category, limit: Number.parseFloat(budgetForm.limit) })
     }).catch(() => null);
-    if (res?.ok) { setEditingBudget(null); fetchBudgets(); }
+    if (res?.ok) { setEditingBudget(null); void fetchBudgets(); }
   }, [budgetForm, editingBudget]);
 
   const handleDeleteBudget = async (id:number) => {
-    await fetch(`${API}/budgets/${id}`, { method:'DELETE', credentials:'include' }).catch(() => null);
-    fetchBudgets();
+    await apiFetch(`${API}/budgets/${id}`, { method:'DELETE', credentials:'include' }).catch(() => null);
+    void fetchBudgets();
   };
 
   const handleAddGoal = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch(`${API}/objectifs`, {
+    const res = await apiFetch(`${API}/objectifs`, {
       method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include',
-      body: JSON.stringify({ user_id: user?.id, name: goalForm.name, icon: goalForm.icon, target: parseFloat(goalForm.target), current_amount: parseFloat(goalForm.current || '0'), deadline: goalForm.deadline || null })
+      body: JSON.stringify({ name: goalForm.name, icon: goalForm.icon, target: Number.parseFloat(goalForm.target), current_amount: Number.parseFloat(goalForm.current || '0'), deadline: goalForm.deadline || null })
     }).catch(() => null);
-    if (res?.ok) { setShowAddGoal(false); setGoalForm({ name:'', target:'', current:'', icon:'🎯', deadline:'' }); fetchObjectifs(); }
+    if (res?.ok) { setShowAddGoal(false); setGoalForm({ name:'', target:'', current:'', icon:'🎯', deadline:'' }); void fetchObjectifs(); }
   }, [goalForm, user]);
 
   const handleEditGoal = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch(`${API}/objectifs/${editingGoal?.id}`, {
+    const res = await apiFetch(`${API}/objectifs/${editingGoal?.id}`, {
       method:'PUT', headers:{'Content-Type':'application/json'}, credentials:'include',
-      body: JSON.stringify({ name: goalForm.name, icon: goalForm.icon, target: parseFloat(goalForm.target), current_amount: parseFloat(goalForm.current || '0'), deadline: goalForm.deadline || null })
+      body: JSON.stringify({ name: goalForm.name, icon: goalForm.icon, target: Number.parseFloat(goalForm.target), current_amount: Number.parseFloat(goalForm.current || '0'), deadline: goalForm.deadline || null })
     }).catch(() => null);
-    if (res?.ok) { setEditingGoal(null); fetchObjectifs(); }
+    if (res?.ok) { setEditingGoal(null); void fetchObjectifs(); }
   }, [goalForm, editingGoal]);
 
   const handleDeleteGoal = async (id:number) => {
-    await fetch(`${API}/objectifs/${id}`, { method:'DELETE', credentials:'include' }).catch(() => null);
-    fetchObjectifs();
+    await apiFetch(`${API}/objectifs/${id}`, { method:'DELETE', credentials:'include' }).catch(() => null);
+    void fetchObjectifs();
   };
 
-  const logout = () => { localStorage.clear(); window.location.href = '/login'; };
+  // Efface les cookies côté serveur (HttpOnly : le navigateur ne peut pas le faire seul)
+  const logout = async () => {
+    await fetch(`${API}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => null);
+    localStorage.clear();
+    window.location.href = '/login';
+  };
 
   const handleUpdateProfile = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     const payload: any = {};
     if (profileEditForm.name) payload.name = profileEditForm.name;
-    if (profileEditForm.email) payload.email = profileEditForm.email;
+    if (profileEditForm.email && profileEditForm.email !== user?.email) payload.email = profileEditForm.email;
     if (profileEditForm.password) payload.password = profileEditForm.password;
-    const res = await fetch(`${API}/auth/me`, {
+    if (payload.email || payload.password) payload.currentPassword = profileEditForm.currentPassword;
+    const res = await apiFetch(`${API}/auth/me`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
       body: JSON.stringify(payload)
     }).catch(() => null);
@@ -400,14 +454,17 @@ const MySmartBudget = () => {
       setUser(updated);
       localStorage.setItem('user', JSON.stringify(updated));
       setShowEditProfile(false);
-      setProfileEditForm({ name: '', email: '', password: '' });
+      setProfileEditForm({ name: '', email: '', password: '', currentPassword: '' });
       setRgpdMsg('Informations mises à jour avec succès !');
       setTimeout(() => setRgpdMsg(''), 3000);
+    } else {
+      const data = await res?.json().catch(() => null);
+      alert(data?.message || 'Mise à jour impossible, réessayez.');
     }
   }, [profileEditForm, user]);
 
   const handleExportData = async () => {
-    const res = await fetch(`${API}/auth/export`, { credentials: 'include' }).catch(() => null);
+    const res = await apiFetch(`${API}/auth/export`, { credentials: 'include' }).catch(() => null);
     if (!res?.ok) return;
     const data = await res.json();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -420,27 +477,32 @@ const MySmartBudget = () => {
   };
 
   const handleDeleteAccount = async () => {
-    if (deleteConfirm !== user?.email) return;
-    const res = await fetch(`${API}/auth/account`, { method: 'DELETE', credentials: 'include' }).catch(() => null);
-    if (res?.ok) { localStorage.clear(); window.location.href = '/login'; }
+    if (deleteConfirm !== user?.email || !deletePassword) return;
+    const res = await apiFetch(`${API}/auth/account`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: deletePassword })
+    }).catch(() => null);
+    if (res?.ok) { localStorage.clear(); window.location.href = '/login'; return; }
+    const data = await res?.json().catch(() => null);
+    alert(data?.message || 'Suppression impossible, réessayez.');
   };
 
   // ─── STATS ───────────────────────────────────────────────────────────────
   const calculateStats = () => {
-    const revenus = transactions.filter(t => parseFloat(t.amount) > 0).reduce((s,t) => s + parseFloat(t.amount), 0);
-    const depenses = Math.abs(transactions.filter(t => parseFloat(t.amount) < 0).reduce((s,t) => s + parseFloat(t.amount), 0));
+    const revenus = transactions.filter(t => Number.parseFloat(t.amount) > 0).reduce((s,t) => s + Number.parseFloat(t.amount), 0);
+    const depenses = Math.abs(transactions.filter(t => Number.parseFloat(t.amount) < 0).reduce((s,t) => s + Number.parseFloat(t.amount), 0));
     return { revenus, depenses, solde: revenus - depenses };
   };
 
   const getCategories = () => {
     const cats: Record<string,number> = {};
-    transactions.forEach(t => { if (parseFloat(t.amount) < 0) cats[t.category] = (cats[t.category]||0) + Math.abs(parseFloat(t.amount)); });
+    transactions.forEach(t => { if (Number.parseFloat(t.amount) < 0) cats[t.category] = (cats[t.category]||0) + Math.abs(Number.parseFloat(t.amount)); });
     return Object.keys(cats).map((name,i) => ({ name, spent: Math.round(cats[name]*100)/100, color: COLORS[i%COLORS.length] }));
   };
 
-  const deleteReport = async (id: string) => {
-    await fetch(`${API}/reports/${id}`, { method:'DELETE', credentials:'include' }).catch(()=>null);
-    fetchReports();
+  const deleteReport = async (id: number) => {
+    await apiFetch(`${API}/reports/${id}`, { method:'DELETE', credentials:'include' }).catch(()=>null);
+    void fetchReports();
   };
 
   const generatePDFHtml = (stats: any, cats: any[], title: string) => {
@@ -456,8 +518,8 @@ const MySmartBudget = () => {
       td{padding:10px;border-bottom:1px solid #e5e7eb}
       .pos{color:#10b981;font-weight:bold}.neg{color:#ef4444;font-weight:bold}
     </style></head><body>
-    <h1>📊 ${title}</h1>
-    <p>Généré le ${now.toLocaleDateString('fr-FR')} • ${user?.name}</p>
+    <h1>📊 ${escapeHtml(title)}</h1>
+    <p>Généré le ${now.toLocaleDateString('fr-FR')} • ${escapeHtml(user?.name)}</p>
     <div class="stats">
       <div class="card" style="background:#eef2ff"><p style="color:#666;font-size:12px">Solde</p><p style="font-size:24px;font-weight:bold;color:#4f46e5">€${stats.solde.toFixed(2)}</p></div>
       <div class="card" style="background:#ecfdf5"><p style="color:#666;font-size:12px">Revenus</p><p style="font-size:24px;font-weight:bold;color:#10b981">+€${stats.revenus.toFixed(2)}</p></div>
@@ -465,11 +527,11 @@ const MySmartBudget = () => {
     </div>
     <h2>Dépenses par catégorie</h2>
     <table><tr><th>Catégorie</th><th>Montant</th><th>%</th></tr>
-    ${cats.map(c=>`<tr><td>${CAT_ICONS[c.name]||'💸'} ${c.name}</td><td class="neg">-€${c.spent.toFixed(2)}</td><td>${stats.depenses>0?Math.round(c.spent/stats.depenses*100):0}%</td></tr>`).join('')}
+    ${cats.map(c=>`<tr><td>${CAT_ICONS[c.name]||'💸'} ${escapeHtml(c.name)}</td><td class="neg">-€${c.spent.toFixed(2)}</td><td>${stats.depenses>0?Math.round(c.spent/stats.depenses*100):0}%</td></tr>`).join('')}
     </table>
     <h2>Toutes les transactions</h2>
     <table><tr><th>Date</th><th>Description</th><th>Catégorie</th><th>Montant</th></tr>
-    ${transactions.map(t=>`<tr><td>${new Date(t.date).toLocaleDateString('fr-FR')}</td><td>${t.name}</td><td>${t.category}</td><td class="${parseFloat(t.amount)>0?'pos':'neg'}">${parseFloat(t.amount)>0?'+':''}€${Math.abs(parseFloat(t.amount)).toFixed(2)}</td></tr>`).join('')}
+    ${transactions.map(t=>`<tr><td>${fmtDate(t.date)}</td><td>${escapeHtml(t.name)}</td><td>${escapeHtml(t.category)}</td><td class="${Number.parseFloat(t.amount)>0?'pos':'neg'}">${Number.parseFloat(t.amount)>0?'+':''}€${Math.abs(Number.parseFloat(t.amount)).toFixed(2)}</td></tr>`).join('')}
     </table></body></html>`;
   };
 
@@ -481,13 +543,12 @@ const MySmartBudget = () => {
     const title = `Résumé Financier — ${month}`;
     const html = generatePDFHtml(stats, cats, title);
 
-    // Sauvegarde dans MongoDB
-    await fetch(`${API}/reports`, {
+    // Archivage du bilan (table reports, PostgreSQL)
+    await apiFetch(`${API}/reports`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({
-        userId: String(user?.id),
         title,
         description: `Revenus: €${stats.revenus.toFixed(2)} | Dépenses: €${stats.depenses.toFixed(2)} | Solde: €${stats.solde.toFixed(2)}`,
         type: 'monthly',
@@ -495,7 +556,7 @@ const MySmartBudget = () => {
       })
     }).catch(() => null);
 
-    fetchReports();
+    void fetchReports();
 
     const win = window.open('', '_blank');
     if (win) { win.document.write(html); win.document.close(); win.print(); }
@@ -546,8 +607,8 @@ const MySmartBudget = () => {
       {editingBudget && <BudgetModal title="Modifier le budget" form={budgetForm} setForm={setBudgetForm} onSubmit={handleEditBudget} onClose={() => setEditingBudget(null)} />}
       {showAddGoal && <GoalModal title="Créer un objectif" form={goalForm} setForm={setGoalForm} onSubmit={handleAddGoal} onClose={() => setShowAddGoal(false)} />}
       {editingGoal && <GoalModal title="Modifier l'objectif" form={goalForm} setForm={setGoalForm} onSubmit={handleEditGoal} onClose={() => setEditingGoal(null)} />}
-      {showEditProfile && <EditProfileModal form={profileEditForm} setForm={setProfileEditForm} onSubmit={handleUpdateProfile} onClose={() => { setShowEditProfile(false); setProfileEditForm({ name: '', email: '', password: '' }); }} />}
-      {showDeleteAccount && <DeleteAccountModal userEmail={user?.email} confirm={deleteConfirm} setConfirm={setDeleteConfirm} onDelete={handleDeleteAccount} onClose={() => { setShowDeleteAccount(false); setDeleteConfirm(''); }} />}
+      {showEditProfile && <EditProfileModal form={profileEditForm} setForm={setProfileEditForm} currentEmail={user?.email} onSubmit={handleUpdateProfile} onClose={() => { setShowEditProfile(false); setProfileEditForm({ name: '', email: '', password: '', currentPassword: '' }); }} />}
+      {showDeleteAccount && <DeleteAccountModal userEmail={user?.email} confirm={deleteConfirm} setConfirm={setDeleteConfirm} password={deletePassword} setPassword={setDeletePassword} onDelete={handleDeleteAccount} onClose={() => { setShowDeleteAccount(false); setDeleteConfirm(''); setDeletePassword(''); }} />}
 
       {/* ALERTE BUDGET */}
       {budgetAlert && (
@@ -664,11 +725,11 @@ const MySmartBudget = () => {
                   {transactions.slice(0,5).map(t=>(
                     <div key={t.id} className="flex items-center justify-between p-3 rounded-2xl hover:bg-gray-50 transition-all">
                       <div className="flex items-center gap-3">
-                        <span className="text-2xl">{parseFloat(t.amount)>0?'💰':(CAT_ICONS[t.category]||'💸')}</span>
+                        <span className="text-2xl">{Number.parseFloat(t.amount)>0?'💰':(CAT_ICONS[t.category]||'💸')}</span>
                         <div><p className="font-semibold text-gray-800 text-sm">{t.name}</p><p className="text-xs text-gray-500">{t.category}</p></div>
                       </div>
-                      <p className={`font-bold ${parseFloat(t.amount)>0?'text-green-500':'text-red-500'}`}>
-                        {parseFloat(t.amount)>0?'+':''}€{Math.abs(parseFloat(t.amount)).toFixed(2)}
+                      <p className={`font-bold ${Number.parseFloat(t.amount)>0?'text-green-500':'text-red-500'}`}>
+                        {Number.parseFloat(t.amount)>0?'+':''}€{Math.abs(Number.parseFloat(t.amount)).toFixed(2)}
                       </p>
                     </div>
                   ))}
@@ -711,17 +772,17 @@ const MySmartBudget = () => {
                   ) : filteredTx.map(t=>(
                     <div key={t.id} className="group flex items-center justify-between p-4 rounded-2xl bg-gray-50 hover:bg-indigo-50 transition-all border border-gray-100 hover:border-indigo-200">
                       <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <span className="text-2xl shrink-0">{parseFloat(t.amount)>0?'💰':(CAT_ICONS[t.category]||'💸')}</span>
+                        <span className="text-2xl shrink-0">{Number.parseFloat(t.amount)>0?'💰':(CAT_ICONS[t.category]||'💸')}</span>
                         <div className="min-w-0">
                           <p className="font-bold text-gray-800 truncate">{t.name}</p>
-                          <p className="text-xs text-gray-500">{t.category} • {new Date(t.date).toLocaleDateString('fr-FR')}</p>
+                          <p className="text-xs text-gray-500">{t.category} • {fmtDate(t.date)}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <p className={`font-bold text-lg ${parseFloat(t.amount)>0?'text-green-500':'text-red-500'}`}>
-                          {parseFloat(t.amount)>0?'+':''}€{Math.abs(parseFloat(t.amount)).toFixed(2)}
+                        <p className={`font-bold text-lg ${Number.parseFloat(t.amount)>0?'text-green-500':'text-red-500'}`}>
+                          {Number.parseFloat(t.amount)>0?'+':''}€{Math.abs(Number.parseFloat(t.amount)).toFixed(2)}
                         </p>
-                        <button onClick={()=>{ setTxForm({name:t.name,category:t.category,amount:String(t.amount),date:t.date?.split('T')[0]||''}); setEditingTx(t); }}
+                        <button onClick={()=>{ setTxForm({name:t.name,category:t.category,amount:String(t.amount),date:t.date?.slice(0,10)||''}); setEditingTx(t); }}
                           className="p-2 text-indigo-500 hover:bg-indigo-100 rounded-lg opacity-0 group-hover:opacity-100 transition-all"><Edit2 size={16}/></button>
                         <button onClick={()=>handleDeleteTx(t.id)}
                           className="p-2 text-red-500 hover:bg-red-50 rounded-lg opacity-0 group-hover:opacity-100 transition-all"><Trash2 size={16}/></button>
@@ -755,7 +816,7 @@ const MySmartBudget = () => {
                   <div className="space-y-4">
                     {budgets.map((b,i)=>{
                       const spent = categories.find(c=>c.name===b.category)?.spent||0;
-                      const pct = b.limit>0 ? (spent/parseFloat(b.limit))*100 : 0;
+                      const pct = b.limit>0 ? (spent/Number.parseFloat(b.limit))*100 : 0;
                       return (
                         <div key={b.id} className="group p-5 rounded-2xl bg-gray-50 hover:bg-indigo-50 transition-all border border-gray-100">
                           <div className="flex items-center justify-between mb-3">
@@ -763,7 +824,7 @@ const MySmartBudget = () => {
                               <span className="text-2xl">{CAT_ICONS[b.category]||'💸'}</span>
                               <div>
                                 <p className="font-bold text-gray-800">{b.category}</p>
-                                <p className="text-sm text-gray-500">€{spent.toFixed(2)} / €{parseFloat(b.limit).toFixed(2)}</p>
+                                <p className="text-sm text-gray-500">€{spent.toFixed(2)} / €{Number.parseFloat(b.limit).toFixed(2)}</p>
                               </div>
                             </div>
                             <div className="flex items-center gap-2">
@@ -779,7 +840,7 @@ const MySmartBudget = () => {
                           <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
                             <div className="h-full rounded-full transition-all duration-700" style={{width:`${Math.min(pct,100)}%`,backgroundColor:COLORS[i%COLORS.length]}}/>
                           </div>
-                          <p className="text-xs text-gray-500 mt-2">Restant: <span className="font-bold text-green-600">€{Math.max(0,parseFloat(b.limit)-spent).toFixed(2)}</span></p>
+                          <p className="text-xs text-gray-500 mt-2">Restant: <span className="font-bold text-green-600">€{Math.max(0,Number.parseFloat(b.limit)-spent).toFixed(2)}</span></p>
                         </div>
                       );
                     })}
@@ -813,8 +874,8 @@ const MySmartBudget = () => {
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {goals.map(g=>{
-                      const current = parseFloat(g.current_amount??g.current??0);
-                      const target = parseFloat(g.target);
+                      const current = Number.parseFloat(g.current_amount??g.current??0);
+                      const target = Number.parseFloat(g.target);
                       const pct = target>0 ? Math.min((current/target)*100,100) : 0;
                       const done = pct>=100;
                       return (
@@ -824,11 +885,11 @@ const MySmartBudget = () => {
                               <span className="text-3xl">{g.icon}</span>
                               <div>
                                 <p className="font-bold text-gray-800">{g.name}</p>
-                                {g.deadline && <p className="text-xs text-gray-500">📅 {new Date(g.deadline).toLocaleDateString('fr-FR')}</p>}
+                                {g.deadline && <p className="text-xs text-gray-500">📅 {fmtDate(g.deadline)}</p>}
                               </div>
                             </div>
                             <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                              <button onClick={()=>{ setGoalForm({name:g.name,target:String(g.target),current:String(g.current_amount??g.current??0),icon:g.icon,deadline:g.deadline||''}); setEditingGoal(g); }}
+                              <button onClick={()=>{ setGoalForm({name:g.name,target:String(g.target),current:String(g.current_amount??g.current??0),icon:g.icon,deadline:g.deadline?.slice(0,10)||''}); setEditingGoal(g); }}
                                 className="p-2 text-indigo-500 hover:bg-indigo-100 rounded-lg"><Edit2 size={16}/></button>
                               <button onClick={()=>handleDeleteGoal(g.id)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg"><Trash2 size={16}/></button>
                             </div>
@@ -878,7 +939,7 @@ const MySmartBudget = () => {
                 ) : (
                   <div className="space-y-3">
                     {reports.map(r => (
-                      <div key={r._id} className="group flex items-center justify-between p-4 rounded-2xl bg-gray-50 hover:bg-indigo-50 transition-all border border-gray-100 hover:border-indigo-200">
+                      <div key={r.id} className="group flex items-center justify-between p-4 rounded-2xl bg-gray-50 hover:bg-indigo-50 transition-all border border-gray-100 hover:border-indigo-200">
                         <div className="flex items-center gap-4">
                           <div className="w-12 h-12 bg-gradient-to-br from-indigo-100 to-purple-100 rounded-xl flex items-center justify-center">
                             <FileText size={22} className="text-indigo-600"/>
@@ -887,7 +948,7 @@ const MySmartBudget = () => {
                             <p className="font-bold text-gray-800">{r.title}</p>
                             <p className="text-sm text-gray-500">{r.description}</p>
                             <p className="text-xs text-gray-400 mt-1">
-                              {new Date(r.createdAt).toLocaleDateString('fr-FR', { day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' })}
+                              {new Date(r.created_at).toLocaleDateString('fr-FR', { day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' })}
                             </p>
                           </div>
                         </div>
@@ -896,7 +957,7 @@ const MySmartBudget = () => {
                             className="flex items-center gap-1 px-3 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700">
                             <Download size={14}/> Télécharger
                           </button>
-                          <button onClick={() => deleteReport(r._id)}
+                          <button onClick={() => deleteReport(r.id)}
                             className="p-2 text-red-500 hover:bg-red-50 rounded-xl">
                             <Trash2 size={16}/>
                           </button>
@@ -946,7 +1007,7 @@ const MySmartBudget = () => {
                 </div>
                 <div className="space-y-3">
                   {/* Art. 16 — Rectification */}
-                  <button onClick={() => { setProfileEditForm({ name: user?.name || '', email: user?.email || '', password: '' }); setShowEditProfile(true); }}
+                  <button onClick={() => { setProfileEditForm({ name: user?.name || '', email: user?.email || '', password: '', currentPassword: '' }); setShowEditProfile(true); }}
                     className="w-full flex items-center justify-between p-4 rounded-2xl bg-gray-50 hover:bg-indigo-50 transition-all border border-gray-100">
                     <div className="flex items-center gap-3">
                       <Edit2 size={18} className="text-indigo-500"/>

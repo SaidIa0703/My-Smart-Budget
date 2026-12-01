@@ -1,27 +1,23 @@
-# Utiliser l'image Node.js officielle
-FROM node:18-alpine
+# Node 18 n'est plus maintenu : Node 22 LTS
+FROM node:22-alpine
 
 WORKDIR /app
 
-# Copier les fichiers de dépendances
 COPY package*.json ./
+# --ignore-scripts : aucun script de dépendance n'est exécuté à l'installation
+# (aucune dépendance de production n'en a besoin : pas de module natif).
+RUN npm ci --omit=dev --ignore-scripts
 
-# Installer les dépendances
-RUN npm ci --only=production
-
-# Copier le code source
 COPY . .
 
-# Variables d'environnement
 ENV NODE_ENV=production
 ENV PORT=5000
-
-# Exposer le port
 EXPOSE 5000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:5000/health', (r) => {if (r.statusCode !== 200) throw new Error(r.statusCode)})"
+# Exécution sans privilèges root
+USER node
 
-# Lancer l'app
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+  CMD node -e "require('http').get('http://localhost:5000/health/ready', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
+
 CMD ["node", "index.js"]

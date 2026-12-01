@@ -71,7 +71,7 @@ export default function PrivacyPage() {
 
           <section>
             <h2 className="text-lg font-bold text-gray-900 mb-3">6. Sécurité</h2>
-            <p>Vos mots de passe sont chiffrés avec bcrypt. Les sessions sont gérées via des cookies HttpOnly sécurisés. Vos données financières sont stockées dans des bases de données sécurisées (PostgreSQL, MongoDB).</p>
+            <p>Vos mots de passe sont chiffrés avec bcrypt. Les sessions sont gérées via des cookies HttpOnly sécurisés. Vos données financières sont stockées dans une base de données PostgreSQL sécurisée.</p>
           </section>
 
           <section>

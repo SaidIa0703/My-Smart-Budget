@@ -178,7 +178,7 @@ Chaque chapitre contient déjà :
 ### V. Développement Front/Back/Data
 - Développement Frontend (React, accessibilité)
 - Développement Backend (API REST, validation)
-- Gestion des données (PostgreSQL, MongoDB)
+- Gestion des données (PostgreSQL)
 
 ### VI. Sécurité applicative et RGPD
 - Protection contre les vulnérabilités OWASP
@@ -348,7 +348,7 @@ Votre application doit être organisée en couches distinctes :
 ├─────────────────────────────────────┤
 │  Couche Accès Données (DAO/Repo)     │ ← Accès BDD
 ├─────────────────────────────────────┤
-│  Couche Persistance (Base de données)│ ← PostgreSQL, MongoDB...
+│  Couche Persistance (Base de données)│ ← PostgreSQL
 └─────────────────────────────────────┘
 ```
 
@@ -397,8 +397,7 @@ Votre application doit être responsive :
 - JWT pour l'authentification
 
 #### Base de Données
-- **SQL** : PostgreSQL, MySQL
-- **NoSQL** : MongoDB (pour les rapports/analytics)
+- **SQL** : PostgreSQL 16 (toutes les données, bilans en JSONB)
 
 #### DevOps
 - **Docker** (containerisation)

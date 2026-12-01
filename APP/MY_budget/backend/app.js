@@ -131,7 +131,10 @@ app.use((err, req, res, _next) => {
   if (err.code === '23503') {
     return res.status(401).json({ message: 'Session invalide', requestId: req.id });
   }
-  console.error(`[${req.id}] ${req.method} ${req.path} →`, err.code || '', err.message);
+  // Une erreur = une ligne de log : les retours à la ligne issus de la requête
+  // (chemin) ou du message d'erreur sont neutralisés (injection de fausses lignes).
+  const logLine = `[${req.id}] ${req.method} ${req.path} → ${err.code || ''} ${err.message}`;
+  console.error(logLine.replace(/\n|\r/g, '_'));
   res.status(500).json({ message: 'Erreur serveur', requestId: req.id });
 });
 

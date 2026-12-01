@@ -68,6 +68,15 @@ describe('POST /api/auth/register', () => {
     const res = await request(app).post('/api/auth/register').send({ email: 'alice@example.test', password: PASSWORD, name: 'A' });
     expect(res.status).toBe(409);
   });
+
+  test('autre erreur de base à l\'insertion : 500 générique, aucun cookie', async () => {
+    db.oneOrNone.mockResolvedValue(null);
+    db.one.mockRejectedValue(Object.assign(new Error('relation "users" does not exist'), { code: '42P01' }));
+    const res = await request(app).post('/api/auth/register').send({ email: 'alice@example.test', password: PASSWORD, name: 'A' });
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(res.body)).not.toMatch(/relation|users/);
+    expect(cookieNames(res)).toEqual([]);
+  });
 });
 
 describe('POST /api/auth/login', () => {
@@ -179,6 +188,16 @@ describe('POST /api/auth/refresh', () => {
     expect(cookieNames(res)).toEqual(expect.arrayContaining(['accessToken', 'refreshToken']));
   });
 
+  test.each([
+    [{ userId: 1, typ: 'refresh' }, 'sans tv'],
+    [{ userId: 1, tv: -1, typ: 'refresh' }, 'tv négatif'],
+    [{ userId: 1, tv: '0', typ: 'refresh' }, 'tv non entier'],
+  ])('claim tv invalide (%#, %s) : 401 sans requête en base', async (payload) => {
+    const t = signRaw(payload, REFRESH_SECRET, { expiresIn: 60 });
+    expect((await refresh(`refreshToken=${t}`)).status).toBe(401);
+    expect(db.oneOrNone).not.toHaveBeenCalled();
+  });
+
   test('jeton révoqué (token_version incrémentée après déconnexion) : 401', async () => {
     db.oneOrNone.mockResolvedValue({ id: 1, email: 'a', role: 'user', token_version: 1 });
     expect((await refresh(refreshCookie({ ...USER_A, token_version: 0 }))).status).toBe(401);
@@ -244,6 +263,33 @@ describe('PUT /api/auth/me', () => {
       .mockResolvedValueOnce({ password: hashed }) // réauthentification
       .mockResolvedValueOnce({ id: 2 });           // email pris
     expect((await put({ email: 'bob@example.test', currentPassword: PASSWORD })).status).toBe(409);
+  });
+
+  test('changement d\'email valide : normalisé, nouveaux jetons avec le nouvel email', async () => {
+    db.oneOrNone
+      .mockResolvedValueOnce({ password: hashed }) // réauthentification
+      .mockResolvedValueOnce(null);                // email libre
+    db.one.mockResolvedValue({ id: 1, email: 'alice.new@example.test', name: 'Alice', role: 'user', token_version: 0 });
+    const res = await put({ email: ' Alice.New@Example.test', currentPassword: PASSWORD });
+    expect(res.status).toBe(200);
+    const [sql, params] = db.one.mock.calls[0];
+    expect(sql).toMatch(/email = \$1/);
+    expect(params).toEqual(['alice.new@example.test', 1]);
+    const access = findCookie(res, 'accessToken').split(';')[0].split('=')[1];
+    expect(verifyAccessToken(access).email).toBe('alice.new@example.test');
+  });
+
+  test('email pris entre la vérification et la mise à jour (course) : 409', async () => {
+    db.oneOrNone.mockResolvedValueOnce({ password: hashed }).mockResolvedValueOnce(null);
+    db.one.mockRejectedValue(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    expect((await put({ email: 'bob@example.test', currentPassword: PASSWORD })).status).toBe(409);
+  });
+
+  test('autre erreur de base à la mise à jour : 500 générique', async () => {
+    db.one.mockRejectedValue(new Error('connection terminated'));
+    const res = await put({ name: 'Alicia' });
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(res.body)).not.toMatch(/connection/);
   });
 
   test('corps vide : 400', async () => {

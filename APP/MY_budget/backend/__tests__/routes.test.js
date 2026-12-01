@@ -106,6 +106,14 @@ describe('Correspondance des chemins', () => {
   });
 });
 
+describe('Racine', () => {
+  test('GET / : nom de l\'API uniquement, sans liste de routes ni version', async () => {
+    const res = await request(app).get('/');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: 'Smart Budget API' });
+  });
+});
+
 describe('Santé', () => {
   test('/health : 200 sans détail d\'infrastructure', async () => {
     const res = await request(app).get('/health');
@@ -132,6 +140,20 @@ describe('Gestion des erreurs', () => {
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ message: 'Erreur serveur', requestId: expect.any(String) });
     expect(res.headers['x-request-id']).toBe(res.body.requestId);
+  });
+
+  test('journal : une seule ligne par erreur (retours à la ligne neutralisés)', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      db.any.mockRejectedValue(new Error('ligne 1\n[faux] 200 OK\r\nligne 3'));
+      await request(app).get('/api/transactions/1').set('Cookie', [accessCookie()]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const [line] = spy.mock.calls[0];
+      expect(line).not.toMatch(/[\r\n]/);
+      expect(line).toMatch(/GET \/api\/transactions\/1/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('erreur inattendue dans ownerGuard : 500 générique', async () => {

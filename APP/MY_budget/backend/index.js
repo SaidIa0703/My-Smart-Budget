@@ -7,30 +7,32 @@
 // Ne remplace jamais une variable déjà définie dans l'environnement.
 require('dotenv').config({ quiet: true });
 
-let config;
-try {
-  config = require('./config');
-} catch (err) {
-  // Message explicite (nom de la variable), jamais sa valeur.
-  console.error(`❌ ${err.message}`);
-  process.exit(1);
-}
-const { waitForDatabase, runMigrations, close } = require('./db');
-const app = require('./app');
-
-process.on('unhandledRejection', (reason) => {
-  console.error('Promesse rejetée non gérée :', reason instanceof Error ? reason.message : reason);
-  process.exit(1);
-});
-
-async function start() {
+// Charge la configuration ; en cas d'erreur : message explicite (nom de la variable,
+// jamais sa valeur) puis arrêt.
+function loadConfig(exit = process.exit) {
   try {
-    await waitForDatabase();
-    await runMigrations();
+    return require('./config');
+  } catch (err) {
+    console.error(`❌ ${err.message}`);
+    return exit(1);
+  }
+}
+
+// Dépendances injectées (base, application, sortie, signaux) : le démarrage est
+// testable sans base de données ni signal réel (__tests__/index.test.js).
+async function start({ config, db, app, exit = process.exit, onProcess = (event, fn) => process.on(event, fn) }) {
+  onProcess('unhandledRejection', (reason) => {
+    console.error('Promesse rejetée non gérée :', reason instanceof Error ? reason.message : reason);
+    exit(1);
+  });
+
+  try {
+    await db.waitForDatabase();
+    await db.runMigrations();
     console.log('✅ PostgreSQL connecté, schéma à jour');
   } catch (err) {
     console.error('❌ Démarrage impossible : base indisponible ou migration en échec', err.code || err.message);
-    process.exit(1);
+    return exit(1);
   }
 
   const server = app.listen(config.port, () => {
@@ -38,21 +40,28 @@ async function start() {
   });
   server.on('error', (err) => {
     console.error('❌ Écoute impossible sur le port', config.port, err.code || err.message);
-    process.exit(1);
+    exit(1);
   });
 
   const shutdown = (signal) => {
     console.log(`${signal} reçu, arrêt propre…`);
     server.close(() => {
-      void Promise.resolve(close()).catch(() => {}).finally(() => process.exit(0));
+      void Promise.resolve(db.close()).catch(() => {}).finally(() => exit(0));
     });
-    setTimeout(() => process.exit(1), 10000).unref();
+    setTimeout(() => exit(1), 10000).unref();
   };
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  onProcess('SIGTERM', () => shutdown('SIGTERM'));
+  onProcess('SIGINT', () => shutdown('SIGINT'));
+  return server;
 }
 
-start().catch((err) => {
-  console.error('❌ Erreur au démarrage', err.message);
-  process.exit(1);
-});
+/* istanbul ignore next -- lancement réel (node index.js), vérifié par le HEALTHCHECK Docker */
+if (require.main === module) {
+  const config = loadConfig();
+  start({ config, db: require('./db'), app: require('./app') }).catch((err) => {
+    console.error('❌ Erreur au démarrage', err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { loadConfig, start };

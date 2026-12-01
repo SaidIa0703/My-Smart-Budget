@@ -75,10 +75,6 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS name VARCHAR(255);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS category VARCHAR(255);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS date DATE DEFAULT CURRENT_DATE;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS budget_id INT REFERENCES budgets(id) ON DELETE SET NULL;
--- Contrat unique : le libellé d'une transaction est "name". L'ancienne route
--- POST /api/transactions écrivait "label" : on recopie ces libellés dans "name"
--- (non destructif, "label" est conservé ; sans effet une fois fait).
-UPDATE transactions SET name = label WHERE name IS NULL AND label IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS objectifs (
   id SERIAL PRIMARY KEY,
@@ -117,6 +113,64 @@ CREATE TABLE IF NOT EXISTS reports (
 -- rend l'import rejouable sans doublon. NULL pour les rapports créés ici.
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS legacy_mongo_id VARCHAR(24);
 CREATE UNIQUE INDEX IF NOT EXISTS reports_legacy_mongo_id_key ON reports(legacy_mongo_id);
+
+-- ─── Garantie des colonnes utilisées par le code ──────────────────────────────
+-- La base de production a été créée par des versions successives de ce schéma :
+-- certaines colonnes peuvent manquer (constaté au déploiement : erreur 42703).
+-- Chaque colonne lue ou écrite par l'API est ajoutée si elle est absente.
+-- Colonnes ajoutées sans NOT NULL : aucune ligne existante ne peut faire échouer
+-- la migration. Rien n'est supprimé ni converti.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR(255);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS profile_type VARCHAR(50);
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS revenus_mensuels DECIMAL(10,2);
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS situation_familiale VARCHAR(100);
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS objectifs_epargne TEXT;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS categories_prioritaires TEXT;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE budgets ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE budgets ADD COLUMN IF NOT EXISTS category VARCHAR(255);
+ALTER TABLE budgets ADD COLUMN IF NOT EXISTS "limit" DECIMAL(10,2);
+ALTER TABLE budgets ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS label VARCHAR(255);
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS amount DECIMAL(10,2);
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS name VARCHAR(255);
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS target DECIMAL(10,2);
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS current_amount DECIMAL(10,2) DEFAULT 0;
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS deadline DATE;
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS budget_id INT REFERENCES budgets(id) ON DELETE CASCADE;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS type VARCHAR(10);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS category VARCHAR(255);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS percentage DECIMAL(5,2);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS title VARCHAR(255);
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS type VARCHAR(20) DEFAULT 'monthly';
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS data JSONB;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+
+-- Contrat unique : le libellé d'une transaction est "name". L'ancienne route
+-- POST /api/transactions écrivait "label" : on recopie ces libellés dans "name"
+-- (non destructif, "label" est conservé ; sans effet une fois fait).
+UPDATE transactions SET name = label WHERE name IS NULL AND label IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);

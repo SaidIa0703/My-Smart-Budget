@@ -88,6 +88,20 @@ describe('start', () => {
     expect(line).not.toMatch(/[\r\n]/);
   });
 
+  test('erreurs sans code : message générique (connexion) ou message seul (migration)', async () => {
+    const conn = setup({ waitForDatabase: jest.fn().mockRejectedValue(new Error('getaddrinfo db.interne')) });
+    await start(conn);
+    expect(conn.exit).toHaveBeenCalledWith(1);
+    expect(errorSpy.mock.calls.flat().join(' ')).toMatch(/erreur de connexion/);
+    expect(errorSpy.mock.calls.flat().join(' ')).not.toMatch(/db\.interne/);
+
+    errorSpy.mockClear();
+    const mig = setup({ runMigrations: jest.fn().mockRejectedValue(new Error('relation "x" does not exist')) });
+    await start(mig);
+    expect(mig.exit).toHaveBeenCalledWith(1);
+    expect(errorSpy.mock.calls.flat().join(' ')).toMatch(/relation "x" does not exist/);
+  });
+
   test('port indisponible : arrêt (code 1)', async () => {
     const s = setup();
     await start(s);

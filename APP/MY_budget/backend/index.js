@@ -39,7 +39,7 @@ async function start({ config, db, app, exit = process.exit, onProcess = (event,
   } catch (err) {
     // Le message d'une erreur de schéma (ex. column "x" does not exist) ne contient
     // aucune donnée utilisateur et indique quoi corriger.
-    console.error('❌ Démarrage impossible : migration en échec', err.code || '', String(err.message).replace(/\n|\r/g, ' '));
+    console.error('❌ Démarrage impossible : migration en échec', err.code || '', String(err.message).replace(/[\r\n]/g, " "));
     return exit(1);
   }
 

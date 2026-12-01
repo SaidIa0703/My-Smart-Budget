@@ -28,10 +28,18 @@ async function start({ config, db, app, exit = process.exit, onProcess = (event,
 
   try {
     await db.waitForDatabase();
+  } catch (err) {
+    // Code seulement : le message d'une erreur de connexion contient l'adresse de la base.
+    console.error('❌ Démarrage impossible : base indisponible', err.code || 'erreur de connexion');
+    return exit(1);
+  }
+  try {
     await db.runMigrations();
     console.log('✅ PostgreSQL connecté, schéma à jour');
   } catch (err) {
-    console.error('❌ Démarrage impossible : base indisponible ou migration en échec', err.code || err.message);
+    // Le message d'une erreur de schéma (ex. column "x" does not exist) ne contient
+    // aucune donnée utilisateur et indique quoi corriger.
+    console.error('❌ Démarrage impossible : migration en échec', err.code || '', String(err.message).replace(/[\r\n]/g, " "));
     return exit(1);
   }
 

@@ -77,11 +77,29 @@ describe('start', () => {
     expect(errorSpy.mock.calls.flat().join(' ')).not.toMatch(/10\.0\.0\.5/);
   });
 
-  test('migration en échec : aucune écoute, arrêt (code 1)', async () => {
-    const s = setup({ runMigrations: jest.fn().mockRejectedValue(new Error('syntax error')) });
+  test('migration en échec : aucune écoute, arrêt (code 1), colonne en cause journalisée sur une ligne', async () => {
+    const err = Object.assign(new Error('column "label" does not exist\nLINE 1: ...'), { code: '42703' });
+    const s = setup({ runMigrations: jest.fn().mockRejectedValue(err) });
     await start(s);
     expect(s.app.listen).not.toHaveBeenCalled();
     expect(s.exit).toHaveBeenCalledWith(1);
+    const [line] = errorSpy.mock.calls.map((c) => c.join(' '));
+    expect(line).toMatch(/42703 column "label" does not exist/);
+    expect(line).not.toMatch(/[\r\n]/);
+  });
+
+  test('erreurs sans code : message générique (connexion) ou message seul (migration)', async () => {
+    const conn = setup({ waitForDatabase: jest.fn().mockRejectedValue(new Error('getaddrinfo db.interne')) });
+    await start(conn);
+    expect(conn.exit).toHaveBeenCalledWith(1);
+    expect(errorSpy.mock.calls.flat().join(' ')).toMatch(/erreur de connexion/);
+    expect(errorSpy.mock.calls.flat().join(' ')).not.toMatch(/db\.interne/);
+
+    errorSpy.mockClear();
+    const mig = setup({ runMigrations: jest.fn().mockRejectedValue(new Error('relation "x" does not exist')) });
+    await start(mig);
+    expect(mig.exit).toHaveBeenCalledWith(1);
+    expect(errorSpy.mock.calls.flat().join(' ')).toMatch(/relation "x" does not exist/);
   });
 
   test('port indisponible : arrêt (code 1)', async () => {

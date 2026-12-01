@@ -5,13 +5,23 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "test": "jest --forceExit",
-    "test:coverage": "jest --coverage --forceExit"
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "test:integration": "INTEGRATION_DB=1 jest --runInBand __tests__/integration.test.js"
   },
   "jest": {
     "testEnvironment": "node",
     "clearMocks": true,
-    "testMatch": ["**/__tests__/**/*.test.js"]
+    "setupFiles": [
+      "<rootDir>/jest.setup.js"
+    ],
+    "testMatch": [
+      "**/__tests__/**/*.test.js"
+    ],
+    "coveragePathIgnorePatterns": [
+      "/node_modules/",
+      "/__tests__/helpers/"
+    ]
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -22,8 +32,8 @@
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.0.0",
-    "pg-promise": "^12.6.0"
+    "pg-promise": "^12.6.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "jest": "^30.4.2",

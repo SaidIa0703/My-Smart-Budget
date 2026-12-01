@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS users (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password VARCHAR(255);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(50) DEFAULT 'user';
+-- Version des refresh tokens : incrémentée à la déconnexion et au changement de mot de passe.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS profiles (
   id SERIAL PRIMARY KEY,
@@ -40,6 +42,13 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   categories_prioritaires TEXT,
   created_at TIMESTAMP DEFAULT NOW()
 );
+-- Le questionnaire envoie une tranche ("500-1500") et des listes :
+-- revenus_mensuels (DECIMAL) ne pouvait pas les stocker. Colonnes ajoutées sans
+-- toucher aux existantes ; les listes sont stockées en JSON dans des colonnes TEXT.
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS revenus_tranche VARCHAR(20);
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS nb_enfants INT;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS dettes TEXT;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS budgets (
   id SERIAL PRIMARY KEY,
@@ -66,6 +75,10 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS name VARCHAR(255);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS category VARCHAR(255);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS date DATE DEFAULT CURRENT_DATE;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS budget_id INT REFERENCES budgets(id) ON DELETE SET NULL;
+-- Contrat unique : le libellé d'une transaction est "name". L'ancienne route
+-- POST /api/transactions écrivait "label" : on recopie ces libellés dans "name"
+-- (non destructif, "label" est conservé ; sans effet une fois fait).
+UPDATE transactions SET name = label WHERE name IS NULL AND label IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS objectifs (
   id SERIAL PRIMARY KEY,
@@ -78,6 +91,8 @@ CREATE TABLE IF NOT EXISTS objectifs (
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW()
 );
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
+ALTER TABLE objectifs ADD COLUMN IF NOT EXISTS icon VARCHAR(10) DEFAULT '🎯';
 
 CREATE TABLE IF NOT EXISTS notifications (
   id SERIAL PRIMARY KEY,
@@ -89,9 +104,26 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TIMESTAMP DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS reports (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title VARCHAR(255) NOT NULL,
+  description TEXT,
+  type VARCHAR(20) NOT NULL DEFAULT 'monthly' CHECK (type IN ('monthly', 'yearly', 'custom')),
+  data JSONB,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+-- Identifiant d'origine des rapports repris de MongoDB (scripts/import-mongo-reports.js) :
+-- rend l'import rejouable sans doublon. NULL pour les rapports créés ici.
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS legacy_mongo_id VARCHAR(24);
+CREATE UNIQUE INDEX IF NOT EXISTS reports_legacy_mongo_id_key ON reports(legacy_mongo_id);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
+-- Index composite : la plupart des requêtes filtrent par utilisateur puis par période.
+CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
 CREATE INDEX IF NOT EXISTS idx_budgets_user_id ON budgets(user_id);
 CREATE INDEX IF NOT EXISTS idx_objectifs_user_id ON objectifs(user_id);
 CREATE INDEX IF NOT EXISTS idx_profiles_user_id ON profiles(user_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_reports_user_id ON reports(user_id);

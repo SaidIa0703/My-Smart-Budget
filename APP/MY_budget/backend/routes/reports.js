@@ -1,37 +1,44 @@
 const express = require('express');
-const Report = require('../models/Report');
+const { db } = require('../db');
+const authenticate = require('../middleware/authenticate');
+const requireSelf = require('../middleware/requireSelf');
+const ownerGuard = require('../middleware/ownerGuard');
+const validate = require('../middleware/validate');
+const schemas = require('../schemas');
+const { asyncHandler, notFound } = require('../lib/errors');
+
+// Bilans mensuels : table PostgreSQL "reports" (contenu en JSONB).
+// L'ancien modèle Mongoose (models/Report.js) et MongoDB ont été retirés :
+// une seule base, un seul propriétaire (user_id INT, clé étrangère vers users).
+// Les rapports repris de MongoDB (scripts/import-mongo-reports.js) sont des lignes
+// ordinaires de cette table : mêmes règles de propriété, même suppression RGPD.
 const router = express.Router();
+router.use(authenticate);
 
-// GET tous les rapports d'un utilisateur
-router.get('/:userId', async (req, res) => {
-  try {
-    const reports = await Report.find({ userId: req.params.userId }).sort({ createdAt: -1 });
-    res.json(reports);
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+// Colonnes publiques : legacy_mongo_id est une métadonnée interne d'import.
+const COLUMNS = 'id, user_id, title, description, type, data, created_at';
 
-// POST créer un rapport
-router.post('/', async (req, res) => {
-  try {
-    const { userId, title, description, type, data } = req.body;
-    const report = new Report({ userId, title, description, type: type || 'monthly', data });
-    await report.save();
-    res.status(201).json(report);
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+router.get('/:userId', requireSelf, asyncHandler(async (req, res) => {
+  const reports = await db.any(
+    `SELECT ${COLUMNS} FROM reports WHERE user_id = $1 ORDER BY created_at DESC, id DESC`,
+    [req.user.userId]
+  );
+  res.json(reports);
+}));
 
-// DELETE supprimer un rapport
-router.delete('/:id', async (req, res) => {
-  try {
-    await Report.findByIdAndDelete(req.params.id);
-    res.json({ message: 'Rapport supprimé' });
-  } catch (err) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+router.post('/', validate(schemas.report), asyncHandler(async (req, res) => {
+  const { title, description, type, data } = req.body;
+  const report = await db.one(
+    `INSERT INTO reports (user_id, title, description, type, data) VALUES ($1, $2, $3, $4, $5) RETURNING ${COLUMNS}`,
+    [req.user.userId, title, description ?? null, type, data ?? null]
+  );
+  res.status(201).json(report);
+}));
+
+router.delete('/:id', ownerGuard('reports', 'Rapport'), asyncHandler(async (req, res) => {
+  const result = await db.result('DELETE FROM reports WHERE id = $1 AND user_id = $2', [req.params.id, req.user.userId]);
+  if (result.rowCount === 0) throw notFound('Rapport introuvable');
+  res.json({ message: 'Rapport supprimé' });
+}));
 
 module.exports = router;

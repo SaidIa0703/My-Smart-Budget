@@ -1,39 +1,42 @@
 const express = require('express');
 const { db } = require('../db');
+const authenticate = require('../middleware/authenticate');
+const requireSelf = require('../middleware/requireSelf');
+const validate = require('../middleware/validate');
+const schemas = require('../schemas');
+const { asyncHandler } = require('../lib/errors');
+const { toProfileDto, toProfileRow } = require('../lib/profile');
+
 const router = express.Router();
+router.use(authenticate);
 
-// Sauvegarder le profil
-router.post('/save', async (req, res) => {
-  try {
-    const { userId, profileType, revensuMensuels, situationFamiliale, objectifsEpargne, categoriesPrioritaires } = req.body;
-    const profile = await db.one(
-      `INSERT INTO user_profiles 
-        (user_id, profile_type, revenus_mensuels, situation_familiale, objectifs_epargne, categories_prioritaires)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (user_id) DO UPDATE SET
-         profile_type = $2, revenus_mensuels = $3, situation_familiale = $4,
-         objectifs_epargne = $5, categories_prioritaires = $6
-       RETURNING *`,
-      [userId, profileType, revensuMensuels, situationFamiliale, objectifsEpargne, categoriesPrioritaires]
-    );
-    res.status(201).json(profile);
-  } catch (error) {
-    console.error('Erreur profil:', error);
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+// Sauvegarder (ou mettre à jour) le profil issu du questionnaire.
+router.post('/save', validate(schemas.profile), asyncHandler(async (req, res) => {
+  const row = toProfileRow(req.body);
+  const saved = await db.one(
+    `INSERT INTO user_profiles
+       (user_id, profile_type, situation_familiale, nb_enfants, revenus_tranche, dettes, objectifs_epargne, categories_prioritaires)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (user_id) DO UPDATE SET
+       profile_type = EXCLUDED.profile_type,
+       situation_familiale = EXCLUDED.situation_familiale,
+       nb_enfants = EXCLUDED.nb_enfants,
+       revenus_tranche = EXCLUDED.revenus_tranche,
+       dettes = EXCLUDED.dettes,
+       objectifs_epargne = EXCLUDED.objectifs_epargne,
+       categories_prioritaires = EXCLUDED.categories_prioritaires,
+       updated_at = NOW()
+     RETURNING *`,
+    [req.user.userId, row.profile_type, row.situation_familiale, row.nb_enfants,
+      row.revenus_tranche, row.dettes, row.objectifs_epargne, row.categories_prioritaires]
+  );
+  res.status(201).json(toProfileDto(saved));
+}));
 
-// Vérifier si profil existe
-router.get('/:userId', async (req, res) => {
-  try {
-    const profile = await db.oneOrNone(
-      'SELECT * FROM user_profiles WHERE user_id = $1',
-      [req.params.userId]
-    );
-    res.json({ exists: !!profile, profile });
-  } catch (error) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
-});
+// Vérifier si le profil existe (format identique à celui du questionnaire).
+router.get('/:userId', requireSelf, asyncHandler(async (req, res) => {
+  const profile = await db.oneOrNone('SELECT * FROM user_profiles WHERE user_id = $1', [req.user.userId]);
+  res.json({ exists: !!profile, profile: profile ? toProfileDto(profile) : null });
+}));
 
 module.exports = router;

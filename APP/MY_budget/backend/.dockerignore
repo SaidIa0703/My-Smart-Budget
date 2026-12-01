@@ -3,8 +3,15 @@ npm-debug.log
 .git
 .gitignore
 README.md
-.env
-.env.local
 .DS_Store
 .vscode
 .idea
+
+# Secrets : jamais dans l'image (variables fournies par docker-compose)
+.env
+.env.*
+
+# Tests et rapports : inutiles en production
+coverage
+__tests__
+jest.setup.js

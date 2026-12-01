@@ -213,6 +213,7 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 | `node index.js` sans secret / avec l'ancien secret public | code 1, message explicite, aucune valeur affichée |
 | `node index.js` avec une base indisponible | 10 tentatives (28 s), aucun port ouvert, code 1 |
 | `node index.js` normal, puis `curl` | `/health/ready` 200 ; route privée 401 avec `no-store`, CSP, HSTS ; SIGTERM → code 0 |
+| CI GitHub Actions sur la PR #80 (`sonarcloud.yml`, Node 22, PostgreSQL 16 en service) | unitaires : **209 réussis** ; intégration : **15/15** ; seul le step « SonarQube Scan » échoue (HTTP 403 sur le jeton, problème antérieur, voir E14) |
 | `npm ci --omit=dev --dry-run` (backend) | lockfile cohérent |
 | `node --check` sur tous les fichiers JS du backend | OK |
 | `npx tsc --noEmit` (frontend) | 0 erreur |
@@ -248,4 +249,5 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 | E10 | Spécification OpenAPI | non produite (matrice Markdown à la place) | aucun | ticket DOC-01 si Swagger est souhaité | `API.md` |
 | E11 | Lint du frontend | configuration ESLint du dossier parent cassée (antérieur) | aucun en exécution | corriger `APP/MY_budget/eslint.config.mjs` ou ajouter une configuration propre au frontend | frontend |
 | E12 | Tickets #55 (BUG-02) et #58 (SEC-03) fermés, mais correctifs absents de `main` | leurs correctifs (`middleware/ownership.js`, contrôleurs) n'existent que sur `develop` ; la PR #68 `develop` → `main` est ouverte et en retard de 103 commits | `main`, déployée en production, restait vulnérable alors que les tickets indiquaient le contraire | ne pas fusionner #68 telle quelle (conflits massifs, architecture concurrente) ; la présente PR remplace ces correctifs sur `main` | GitHub |
+| E14 | Analyse SonarCloud en échec | `SONAR_TOKEN` refusé par SonarCloud (HTTP 403) depuis le 1er octobre 2026 (déjà en échec sur `5a4d7c4`) | plus d'analyse de qualité ni de Quality Gate ; les tests de la CI passent | régénérer un jeton sur sonarcloud.io et mettre à jour le secret `SONAR_TOKEN` du dépôt | GitHub, paramètres du dépôt |
 | E13 | Commit local non poussé `61df64c` | contient `OSINT.md` (export OCR de *Dracula*, 22 000 lignes, hors sujet) et le dossier coverage | publication involontaire si poussé | non inclus dans la PR ; à supprimer localement (`git reset --soft HEAD~1`) ou à conserver hors dépôt | dépôt local |

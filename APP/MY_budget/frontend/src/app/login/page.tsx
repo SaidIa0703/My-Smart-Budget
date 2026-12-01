@@ -35,9 +35,7 @@ export default function LoginPage() {
       const data = await response.json();
 
       if (!response.ok) {
-        if (response.status === 404) {
-          setError('Identifiant inconnu');
-        } else if (response.status === 401) {
+        if (response.status === 401) {
           setError('Identifiant ou mot de passe incorrect');
         } else {
           setError(data.message || 'Une erreur est survenue');
@@ -145,12 +143,20 @@ export default function LoginPage() {
               <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
               <input
                 type={showPassword ? 'text' : 'password'}
-                placeholder="Mot de passe (6 caractères min)"
+                placeholder={mode === 'register' ? 'Mot de passe (8 caractères min)' : 'Mot de passe'}
                 value={formData.password}
                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                 className="w-full pl-11 pr-12 py-3 border border-gray-200 rounded-2xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-gray-50 transition"
                 required
-                minLength={6}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                // Même politique que l'API (schemas.js), uniquement pour un NOUVEAU mot de passe :
+                // la connexion reste possible pour les comptes créés avec une règle plus souple.
+                {...(mode === 'register' ? {
+                  minLength: 8,
+                  maxLength: 128,
+                  pattern: '(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}',
+                  title: '8 caractères minimum, avec une majuscule, une minuscule et un chiffre',
+                } : {})}
               />
               <button
                 type="button"
@@ -160,6 +166,11 @@ export default function LoginPage() {
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
+            {mode === 'register' && (
+              <p className="text-xs text-gray-500 -mt-2">
+                8 caractères minimum, avec une majuscule, une minuscule et un chiffre.
+              </p>
+            )}
 
             {/* Consentement RGPD (inscription seulement) */}
             {mode === 'register' && (

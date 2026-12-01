@@ -2,7 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { Check, ChevronLeft, ChevronRight, AlertCircle } from 'lucide-react';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001';
+// Même convention que le reste du frontend : NEXT_PUBLIC_API_URL se termine par /api.
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
 
 // ─── Données ──────────────────────────────────────────────────────────────────
 const STEPS = [
@@ -113,7 +114,7 @@ const Questionnaire = ({ currentUser, onComplete }) => {
     profileType: '',
     situationFamiliale: '',
     nbEnfants: 0,
-    revensuMensuels: '',
+    revenusMensuels: '',
     dettes: [],
     objectifsEpargne: [],
     categoriesPrioritaires: [],
@@ -144,7 +145,7 @@ const Questionnaire = ({ currentUser, onComplete }) => {
   const canNext = () => {
     if (step === 1) return !!answers.profileType;
     if (step === 2) return !!answers.situationFamiliale;
-    if (step === 3) return !!answers.revensuMensuels;
+    if (step === 3) return !!answers.revenusMensuels;
     if (step === 4) return answers.dettes.length > 0;
     if (step === 5) return answers.objectifsEpargne.length > 0;
     if (step === 6) return answers.categoriesPrioritaires.length > 0;
@@ -160,7 +161,7 @@ const Questionnaire = ({ currentUser, onComplete }) => {
           'Content-Type': 'application/json',
         },
         credentials: 'include',
-        body: JSON.stringify({ userId: currentUser.id, ...answers })
+        body: JSON.stringify(answers)
       });
       setSavedOk(true);
       setTimeout(() => onComplete(answers), 1500);
@@ -286,11 +287,11 @@ const Questionnaire = ({ currentUser, onComplete }) => {
           {step === 3 && (
             <div className="space-y-3">
               {REVENUS.map(r => (
-                <button key={r.value} onClick={() => setAnswers(prev => ({ ...prev, revensuMensuels: r.value }))}
-                  className={`w-full flex items-center gap-4 p-4 rounded-2xl border-2 transition-all duration-200 ${answers.revensuMensuels === r.value ? 'border-indigo-400 bg-indigo-500/20 shadow-lg shadow-indigo-500/20' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}>
+                <button key={r.value} onClick={() => setAnswers(prev => ({ ...prev, revenusMensuels: r.value }))}
+                  className={`w-full flex items-center gap-4 p-4 rounded-2xl border-2 transition-all duration-200 ${answers.revenusMensuels === r.value ? 'border-indigo-400 bg-indigo-500/20 shadow-lg shadow-indigo-500/20' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}>
                   <span className="text-2xl">{r.icon}</span>
                   <span className="font-medium text-white flex-1 text-left">{r.label}</span>
-                  {answers.revensuMensuels === r.value && (
+                  {answers.revenusMensuels === r.value && (
                     <div className="w-6 h-6 bg-indigo-500 rounded-full flex items-center justify-center">
                       <Check size={14} className="text-white" />
                     </div>
@@ -386,7 +387,7 @@ const Questionnaire = ({ currentUser, onComplete }) => {
                   </div>
                   <div className="bg-white/5 rounded-2xl p-3 border border-white/10">
                     <p className="text-white/40 text-xs mb-1">Revenus</p>
-                    <p className="text-white font-semibold text-sm">{getLabel(REVENUS, answers.revensuMensuels)}</p>
+                    <p className="text-white font-semibold text-sm">{getLabel(REVENUS, answers.revenusMensuels)}</p>
                   </div>
                 </div>
 

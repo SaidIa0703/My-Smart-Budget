@@ -7,22 +7,17 @@ import {
   Search, Eye, EyeOff, Menu, Trash2, Edit2, Download, FileText, CheckCircle, BarChart2, Shield, AlertTriangle
 } from 'lucide-react';
 import Questionnaire from './questionnaire';
+import { createApiFetch } from '../lib/apiFetch';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
-// Requête vers l'API avec les cookies. Sur un 401 (jeton d'accès expiré après
-// 15 min), tente une seule fois de renouveler la session puis rejoue la requête.
-let refreshing: Promise<boolean> | null = null;
-const apiFetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
-  const opts: RequestInit = { ...init, credentials: 'include' };
-  const res = await fetch(url, opts);
-  if (res.status !== 401) return res;
-  if (!refreshing) {
-    refreshing = fetch(`${API}/auth/refresh`, { method: 'POST', credentials: 'include' })
-      .then(r => r.ok).catch(() => false).finally(() => { refreshing = null; });
-  }
-  return (await refreshing) ? fetch(url, opts) : res;
-};
+// Session expirée ou révoquée : données locales effacées (comme à la déconnexion)
+// et retour à la page de connexion, au lieu d'un tableau de bord vide qui ferait
+// croire à une perte de données.
+const apiFetch = createApiFetch(API, () => {
+  localStorage.clear();
+  window.location.href = '/login';
+});
 
 // Texte inséré dans le HTML de l'export PDF (fenêtre de même origine) : échappé,
 // sinon un libellé comme "<img src=x onerror=...>" s'y exécuterait.

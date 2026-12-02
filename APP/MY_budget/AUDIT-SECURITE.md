@@ -1,9 +1,10 @@
 # Audit de sécurité de l'API Smart Budget — rapport de remédiation
 
-- **Date** : 1er décembre 2026
+- **Date** : 1er décembre 2026 (mis à jour le 2 décembre 2026 : mise en production, incident de déploiement, section G)
 - **Référence** : `origin/main` (`5a4d7c4`) ; backend identique à `61df64c`
+- **Livraison** : PR #80 (remédiation), PR #81 (correctif de migration), PR de suivi (session expirée, test de régression, ce rapport)
 - **Périmètre** : backend Express (`APP/MY_budget/backend`), contrat avec le frontend Next.js, dépendances, configuration de déploiement
-- **Hors périmètre** : la production, qui n'a été ni testée ni modifiée. Tous les tests utilisent des données synthétiques sur des bases jetables.
+- **Hors périmètre** : tests sur des données de production. Tous les tests utilisent des données synthétiques sur des bases jetables ; la version déployée a seulement été vérifiée par des requêtes sans session, qui ne lisent aucune donnée.
 
 Documents liés : [backend/API.md](backend/API.md) (contrat et matrice des routes),
 [backend/MIGRATION-MONGO.md](backend/MIGRATION-MONGO.md) (procédure de déploiement, à suivre avant la fusion).
@@ -51,16 +52,18 @@ L'audit a aussi relevé et corrigé des points hors du périmètre annoncé :
 - Démarrage réel vérifié (refus, disponibilité, arrêt propre).
 - Build de production du frontend réussi.
 
-**Restant (section E).** Rien ne protège la production tant que la PR n'est pas fusionnée et déployée. Avant la fusion, il faut configurer les secrets sur le serveur, sinon le backend refuse de démarrer. Ensuite, trois actions manuelles :
+**Mise en production (1er décembre 2026).** La version corrigée est en production depuis 18 h 58 : `/api/auth/verify` répond 401 en JSON avec `requestId` et `Cache-Control: no-store`, l'ancienne route publique `/api/stats` répond 404. Le premier déploiement (PR #80) a provoqué environ 17 minutes d'indisponibilité de l'API, sans perte de données : la migration ne tenait pas compte de l'ancien schéma de la base de production. Correctif : PR #81. Analyse complète : **section G**.
 
-- changer les secrets présents dans l'historique Git ;
-- reprendre les rapports MongoDB ;
-- supprimer le volume MongoDB.
+**Restant (section E).** Actions manuelles sur le serveur :
+
+- changer le mot de passe PostgreSQL, présent dans l'historique Git ;
+- régler `TRUST_PROXY` selon le tunnel Cloudflare ;
+- reprendre les rapports MongoDB, puis supprimer le volume MongoDB.
 
 **Niveau de confiance.**
 
 - **Élevé** pour le contrôle d'accès, l'authentification, la validation et la gestion d'erreurs : chaque règle est couverte par des tests unitaires **et** par des tests sur une vraie base.
-- **Moyen** pour le déploiement : la configuration réelle du serveur (`/opt/mysmartbudget`) n'est pas visible depuis le dépôt.
+- **Moyen** pour le déploiement : la configuration du serveur (`/opt/mysmartbudget`) et le schéma réel de la base de production ne sont pas visibles depuis le dépôt. C'est ce qui a causé l'incident de la section G.
 
 ---
 
@@ -118,6 +121,8 @@ Statuts : **Corrigé** · **Partiel** (le code est corrigé, une action manuelle
 | N14 | Faible | `questionnaire.tsx` | URL de repli sans `/api`. | Corrigée. | `tsc` | Corrigé |
 | N15 | Moyenne | `app.js`, `dockerfile`, `maquette.tsx` | Relevés par SonarCloud sur la PR : injection de fausses lignes de log (S5145) ; `npm ci` exécutant les scripts des dépendances (S6505) ; 14 promesses non gérées, `parseFloat` global, `autoFocus` sur 5 formulaires (fiabilité C). | Log sur une seule ligne ; `npm ci --ignore-scripts` (aucune dépendance de production n'a de script ni de module natif, vérifié) ; `void` sur les rafraîchissements ; `Number.parseFloat` ; `Modal` avec `role="dialog"` et focus sur le premier champ à l'ouverture. | `routes.test.js` (journal) ; Quality Gate A/A/A | Corrigé (modale non testée dans un navigateur) |
 | N16 | Moyenne | `sonar-project.properties`, CI | Le code de test était compté comme code de production ; les tests d'intégration n'entraient pas dans la couverture ; démarrage (`index.js`), `db.js` et script d'import non testés automatiquement. | Code de test exclu des sources ; intégration dans le passage de couverture ; `index.js` et script à dépendances injectées et testés ; `db.test.js`. Le frontend, sans outillage de test, est exclu du **calcul de couverture** uniquement (il reste analysé). | `index.test.js`, `db.test.js`, `importScript.test.js` | Corrigé (tests frontend : TECH-05) |
+| N17 | Élevée | `backend/init.sql` | La migration supposait le schéma du dernier `init.sql` ; la base de production venait d'une version plus ancienne (pas de `transactions.label`, entre autres). Au démarrage : PostgreSQL `42703`, backend arrêté, **API indisponible environ 17 min** (section G). | PR #81 : chaque colonne utilisée par l'API est garantie (`ADD COLUMN IF NOT EXISTS`, sans `NOT NULL`, rien supprimé ni converti) avant la recopie `label` → `name` ; un échec de migration journalise la colonne en cause. Test de régression sur un ancien schéma. | `integration.test.js` « migration : init.sql passe sur un ancien schéma » (échoue avec l'`init.sql` de l'incident, passe avec le correctif) ; `index.test.js` | Corrigé |
+| N18 | Moyenne | `frontend/src/app/maquette.tsx` | Session expirée ou révoquée (secret changé au déploiement, déconnexion ailleurs) : le tableau de bord restait affiché, vide, sans renvoi vers la connexion. Impossible d'ajouter quoi que ce soit, ce qui faisait croire à une **perte de données**. | `src/lib/apiFetch.ts` : si le renouvellement de session échoue, données locales effacées et renvoi vers `/login`. Un 401 métier sur une session valide (mot de passe actuel incorrect) ne déconnecte pas. | banc d'essai sur le code réel transpilé : 8/8 ; `tsc` ; `next build` | Corrigé (non testé dans un navigateur) |
 
 ---
 
@@ -150,6 +155,7 @@ Statuts : **Corrigé** · **Partiel** (le code est corrigé, une action manuelle
 | Fichier | Raison | Principales corrections | Impact frontend |
 |---|---|---|---|
 | `frontend/src/app/maquette.tsx` | Contrat d'API | `credentials: 'include'` partout ; `apiFetch` (renouvellement automatique sur 401) ; plus de `userId` ; mot de passe actuel demandé ; déconnexion côté serveur ; `escapeHtml` ; `fmtDate` ; promesses gérées ; `Modal` accessible | comportement identique pour l'utilisateur ; la modification d'email ou de mot de passe demande le mot de passe actuel |
+| `frontend/src/lib/apiFetch.ts` (nouveau) | Session | Requêtes avec cookies, renouvellement unique sur 401, renvoi vers `/login` si la session est invalide | une session expirée renvoie vers la connexion |
 | `frontend/src/app/login/page.tsx` | Énumération, politique | Message 401 unique ; règle du mot de passe à l'inscription | — |
 | `frontend/src/app/questionnaire.tsx` | Contrat | `revenusMensuels` ; plus de `userId` ; URL de repli | — |
 | `frontend/src/app/privacy/page.tsx` | Exactitude | Plus de mention de MongoDB | — |
@@ -219,6 +225,10 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 | CI GitHub Actions sur la PR #80 (`sonarcloud.yml`, Node 22, PostgreSQL 16 en service), commit `378f6e5` | **258/258 réussis** ; « SonarQube Scan » réussi (jeton renouvelé) |
 | Quality Gate SonarCloud de la PR #80 | **OK** : fiabilité A, sécurité A, maintenabilité A, couverture du nouveau code 94,5 % (≥ 80 %), duplication 0 %, hotspots revus 100 % |
 | `node index.js` et `node scripts/import-mongo-reports.js` après la refonte testable | démarrage, `/health/ready` 200, SIGTERM → 0 ; script : simulation OK, sans argument → code 2 |
+| Ancien schéma reconstitué (sans `transactions.label`, sans `created_at`…) : `init.sql` déployé par #80, puis celui de #81 | #80 : `column "label" does not exist` (l'erreur de production) ; #81 : deux passages OK avec le code réel du backend, puis connexion, transactions, alerte, objectifs, profil, rapports, export, suppression OK |
+| `INTEGRATION_DB=1 … integration.test.js` avec le test de régression | **16/16** ; le même test échoue avec l'`init.sql` de l'incident (`column "label" does not exist`) |
+| Banc d'essai de `src/lib/apiFetch.ts` (code réel transpilé, `fetch` simulé) | **8/8** : rejeu après renouvellement, renvoi vers la connexion si le renouvellement échoue ou si l'API est injoignable, pas de déconnexion sur un 401 métier ni sur un 502, un seul renouvellement pour des requêtes simultanées |
+| Production après le déploiement de #81 (`curl` sans session, aucune donnée lue) | `/api/auth/verify` → 401 JSON avec `requestId` et `no-store` ; `/api/stats` → 404 ; site → 200 |
 | `npm ci --omit=dev --dry-run` (backend) | lockfile cohérent |
 | `node --check` sur tous les fichiers JS du backend | OK |
 | `npx tsc --noEmit` (frontend) | 0 erreur |
@@ -242,17 +252,62 @@ Toutes les routes privées répondent **401** sans session (`routes.test.js` « 
 
 | # | Point | Cause du blocage | Risque résiduel | Action | Où |
 |---|---|---|---|---|---|
-| E1 | **La production reste vulnérable tant que la PR n'est pas déployée** | déploiement = fusion sur `main` | toutes les vulnérabilités P01 à P06 et N01 restent exploitables | fusionner puis déployer **dès que E2 est fait** | PR, `deploy.yml` |
-| E2 | Secrets du serveur | configuration hors dépôt | panne au déploiement si absents | `JWT_SECRET` et `REFRESH_SECRET` neufs (`openssl rand -hex 32`), variables `DB_*` complètes | `/opt/mysmartbudget/.env` et compose, `MIGRATION-MONGO.md` §1 |
+| E1 | ~~La production reste vulnérable tant que la PR n'est pas déployée~~ **Résolu le 1er décembre 2026, 18 h 58** | — | — | version corrigée en production (PR #80 et #81) | — |
+| E2 | ~~Secrets du serveur~~ **Résolu** | — | — | le backend de production charge sa configuration sans erreur : `JWT_SECRET` et `REFRESH_SECRET` sont présents et conformes | — |
 | E3 | Secrets présents dans l'historique Git public (ancien `JWT_SECRET`, mots de passe des bases) | historique public | jetons forgeables si l'ancien secret est encore utilisé | changer `JWT_SECRET` (E2) et le mot de passe PostgreSQL ; ne pas réécrire l'historique (inutile une fois les valeurs changées) | serveur |
 | E4 | Rapports MongoDB et volume | données de production, opération manuelle | rapports invisibles tant qu'ils ne sont pas importés ; données de comptes supprimés tant que le volume existe | `MIGRATION-MONGO.md` §3 à 5 | serveur |
 | E5 | `backend/.env` local | fichier non versionné | développement local bloqué (refus voulu) | régénérer à partir de `backend/.env.example` | poste de développement |
 | E6 | Révocation immédiate | jetons d'accès sans état | un jeton d'accès reste valide 15 min au plus après une déconnexion ou un changement de mot de passe ; un refresh token déjà remplacé reste utilisable jusqu'à la déconnexion | si nécessaire : `tv` dans le jeton d'accès, vérifié à chaque requête (une requête SQL en plus) et/ou `jti` à usage unique pour le refresh (ticket AUTH-02) | `lib/tokens.js` |
 | E7 | Énumération à l'inscription | besoin fonctionnel (« email déjà utilisé ») | existence d'un compte déductible, limitée à 20 essais / 15 min / IP | accepté ; alternative : confirmation par email | `routes/auth.js` |
 | E8 | `postcss@8.4.31` (Next 15) et `qs@6.14` (Express 4) | correctifs disponibles seulement dans Next 16 et Express 5 | faible : `postcss` ne traite que le CSS du projet au build ; l'API n'appelle pas `qs.stringify` | planifier Next 16 et Express 5 | `package.json` |
-| E9 | `TRUST_PROXY` sur le serveur | topologie réseau non visible (nginx ? tunnel ?) | rate limiting contournable si le port 5001 est public avec `TRUST_PROXY=1`, ou limitation globale si un proxy est présent sans `TRUST_PROXY` | vérifier que 5001 n'écoute que sur 127.0.0.1 et qu'il y a exactement un proxy | compose du serveur |
+| E9 | `TRUST_PROXY` sur le serveur | le site passe par un tunnel Cloudflare ; la cible du tunnel pour `/api` n'est pas connue | si la valeur est fausse, tous les visiteurs partagent la même adresse (`127.0.0.1`) : 20 tentatives de connexion par 15 min pour tout le site | tunnel → `localhost:5001` : `TRUST_PROXY=1` ; tunnel → nginx → 5001 : `TRUST_PROXY=2` | Cloudflare Zero Trust (Public Hostname), compose du serveur |
 | E10 | Spécification OpenAPI | non produite (matrice Markdown à la place) | aucun | ticket DOC-01 si Swagger est souhaité | `API.md` |
 | E11 | Lint du frontend | configuration ESLint du dossier parent cassée (antérieur) | aucun en exécution | corriger `APP/MY_budget/eslint.config.mjs` ou ajouter une configuration propre au frontend | frontend |
 | E12 | Tickets #55 (BUG-02) et #58 (SEC-03) fermés, mais correctifs absents de `main` | leurs correctifs (`middleware/ownership.js`, contrôleurs) n'existent que sur `develop` ; la PR #68 `develop` → `main` est ouverte et en retard de 103 commits | `main`, déployée en production, restait vulnérable alors que les tickets indiquaient le contraire | ne pas fusionner #68 telle quelle (conflits massifs, architecture concurrente) ; la présente PR remplace ces correctifs sur `main` | GitHub |
 | E13 | ~~Analyse SonarCloud en échec~~ **Résolu le 1er décembre 2026** | `SONAR_TOKEN` refusé (HTTP 403) depuis le 1er octobre 2026 | — | jeton régénéré et secret mis à jour ; scan et Quality Gate au vert | — |
 | E14 | Commit local non poussé `61df64c` | contient `OSINT.md` (export OCR de *Dracula*, 22 000 lignes, hors sujet) et le dossier coverage | publication involontaire si poussé | non inclus dans la PR ; à supprimer localement (`git reset --soft HEAD~1`) ou à conserver hors dépôt | dépôt local |
+| E15 | Déploiement sans retour arrière automatique | `deploy.yml` remplace le conteneur avant le contrôle de santé | une version qui ne démarre pas coupe l'API jusqu'au correctif suivant (incident de la section G) | conserver l'image précédente (`:previous`) et la redémarrer automatiquement si le contrôle de santé échoue ; avant tout changement de schéma, tester `init.sql` sur un `pg_dump --schema-only` de la production | `.github/workflows/deploy.yml` |
+| E16 | Exécution de workflows sur le serveur depuis des PR de forks | runner auto-hébergé sur un dépôt public | **Réduit le 1er décembre 2026** : approbation exigée pour tous les contributeurs externes (`all_external_contributors`) | idéalement, dépôt privé, ou runner réservé au workflow de déploiement | GitHub, paramètres Actions |
+
+---
+
+## G. Incident de mise en production du 1er décembre 2026
+
+**Résumé.** Le premier déploiement de la remédiation (PR #80) a rendu l'API indisponible pendant environ 17 minutes. Aucune donnée n'a été perdue ni modifiée.
+
+**Chronologie (heure de Paris)**
+
+| Heure | Événement |
+|---|---|
+| 18 h 38 | Fusion de la PR #80 ; démarrage du déploiement |
+| 18 h 41 | Conteneurs `backend` et `frontend` recréés ; le nouveau backend s'arrête au démarrage (migration en échec, code PostgreSQL `42703`) et redémarre en boucle ; l'API répond 502 |
+| 18 h 42 | Contrôle de santé du déploiement en échec ; les logs indiquent `42703` |
+| 18 h 42 – 18 h 55 | Cause reproduite en local : sur un ancien schéma, l'`init.sql` de #80 échoue sur `column "label" does not exist` ; correctif et tests (PR #81) |
+| 18 h 55 | Fusion de la PR #81 |
+| 18 h 58 | Déploiement réussi, contrôle de santé OK ; API rétablie |
+
+**Impact.**
+
+- Le site restait affiché, mais la connexion et l'enregistrement échouaient (« Erreur serveur ») et les listes étaient vides.
+- Après le rétablissement, les sessions ouvertes avant le changement de `JWT_SECRET` n'étaient plus valides. Sans reconnexion, le tableau de bord restait vide : cela faisait croire à une perte de données (corrigé, N18).
+
+**Intégrité des données.** PostgreSQL exécute un fichier de plusieurs instructions envoyé en une seule requête comme une transaction implicite. Chaque tentative de migration a donc été entièrement annulée. Le conteneur PostgreSQL et son volume n'ont pas été touchés par le déploiement : seuls `backend` et `frontend` sont recréés.
+
+**Cause racine.**
+
+- Les migrations avaient été testées sur une base créée avec le dernier `init.sql` du dépôt.
+- Or la base de production avait été créée par une version plus ancienne. L'ancien backend n'exécutait jamais `init.sql`, ce qui explique les écarts accumulés.
+- La recopie `UPDATE transactions SET name = label …` supposait une colonne `label` absente en production.
+
+**Facteurs aggravants.**
+
+- Le schéma réel de production n'était pas disponible pour les tests.
+- `deploy.yml` remplace le conteneur avant le contrôle de santé, sans retour arrière automatique (E15).
+
+**Mesures prises.**
+
+1. PR #81 : `init.sql` garantit chaque colonne utilisée par l'API avant toute recopie ; un échec de migration journalise la colonne en cause.
+2. Test d'intégration de régression : il reconstruit un ancien schéma dans un schéma PostgreSQL temporaire et y applique `init.sql`. Il échoue avec la version de l'incident et passe avec le correctif. Il s'exécute dans la CI à chaque PR.
+3. Frontend : une session invalide renvoie vers la connexion (N18).
+
+**Mesures recommandées.** Retour arrière automatique dans `deploy.yml`. Avant toute modification du schéma, test de `init.sql` sur un `pg_dump --schema-only` de la base de production (E15).

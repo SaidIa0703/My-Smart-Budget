@@ -40,6 +40,59 @@ describeIf('Intégration PostgreSQL (base jetable)', () => {
     await close();
   });
 
+  // Régression de l'incident du 01/12/2026 : la base de production avait été créée
+  // par une version plus ancienne du schéma (pas de transactions.label, pas de
+  // created_at...) et init.sql échouait au démarrage (42703). Le test reconstruit un
+  // tel schéma dans un schéma PostgreSQL temporaire, applique init.sql deux fois,
+  // puis annule tout (transaction) : la base de test reste intacte.
+  test('migration : init.sql passe sur un ancien schéma de production, sans perte de données', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const initSql = fs.readFileSync(path.join(__dirname, '..', 'init.sql'), 'utf8');
+    const ROLLBACK = new Error('rollback volontaire');
+    let result;
+
+    await db.tx(async (t) => {
+      await t.none('CREATE SCHEMA ancien_schema; SET LOCAL search_path TO ancien_schema');
+      await t.none(`
+        CREATE TABLE users (id SERIAL PRIMARY KEY, email VARCHAR(255) UNIQUE, password VARCHAR(255), name VARCHAR(255));
+        CREATE TABLE transactions (id SERIAL PRIMARY KEY, user_id INT REFERENCES users(id) ON DELETE CASCADE,
+          amount DECIMAL(10,2) NOT NULL, category VARCHAR(255), name VARCHAR(255), date DATE DEFAULT CURRENT_DATE);
+        CREATE TABLE budgets (id SERIAL PRIMARY KEY, user_id INT REFERENCES users(id) ON DELETE CASCADE,
+          category VARCHAR(255) NOT NULL, "limit" DECIMAL(10,2) NOT NULL);
+        CREATE TABLE user_profiles (id SERIAL PRIMARY KEY, user_id INT UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+          profile_type VARCHAR(50), revenus_mensuels DECIMAL(10,2));
+        CREATE TABLE objectifs (id SERIAL PRIMARY KEY, user_id INT REFERENCES users(id) ON DELETE CASCADE,
+          name VARCHAR(255) NOT NULL, target DECIMAL(10,2) NOT NULL);
+        INSERT INTO users (email, password, name) VALUES ('ancien@example.test', 'x', 'Ancien');
+        INSERT INTO transactions (user_id, amount, category, name) VALUES (1, -9.99, 'Loisirs', 'Cinéma');
+        INSERT INTO budgets (user_id, category, "limit") VALUES (1, 'Loisirs', 50);`);
+
+      await t.none(initSql);
+      await t.none(initSql); // idempotence sur ce schéma aussi
+
+      const columns = await t.map(
+        "SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_schema = 'ancien_schema'",
+        [], (r) => r.c
+      );
+      result = {
+        columns,
+        transaction: await t.one('SELECT name, amount, label FROM transactions'),
+        budget: await t.one('SELECT category, "limit" FROM budgets'),
+      };
+      throw ROLLBACK;
+    }).catch((err) => { if (err !== ROLLBACK) throw err; });
+
+    expect(result.columns).toEqual(expect.arrayContaining([
+      'transactions.label', 'transactions.created_at', 'budgets.created_at', 'objectifs.created_at',
+      'user_profiles.objectifs_epargne', 'users.token_version', 'reports.legacy_mongo_id',
+    ]));
+    expect(result.transaction).toEqual({ name: 'Cinéma', amount: '-9.99', label: null });
+    expect(result.budget).toEqual({ category: 'Loisirs', limit: '50.00' });
+    const leftover = await db.oneOrNone("SELECT 1 FROM information_schema.schemata WHERE schema_name = 'ancien_schema'");
+    expect(leftover).toBeNull();
+  });
+
   test('inscription de deux utilisateurs, doublon refusé', async () => {
     const ra = await agentA.post('/api/auth/register').send(A);
     const rb = await agentB.post('/api/auth/register').send(B);
